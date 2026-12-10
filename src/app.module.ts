@@ -5,6 +5,7 @@ import { AppService } from './app.service.js';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { envValidationSchema } from './config/env.validation.js';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { createDatabaseConfig } from './config/database.config.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -25,21 +26,21 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
         },
       },
     }),
+
     TypeOrmModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
 
-      useFactory: (configService: ConfigService) => ({
-        type: 'postgres',
-
-        host: configService.getOrThrow<string>('DB_HOST'),
-        port: configService.getOrThrow<number>('DB_PORT'),
-        username: configService.getOrThrow<string>('DB_USERNAME'),
-        password: configService.getOrThrow<string>('DB_PASSWORD'),
-        database: configService.getOrThrow<string>('DB_DATABASE'),
+      useFactory: (config: ConfigService) => ({
+        ...createDatabaseConfig({
+          DB_HOST: config.getOrThrow<string>('DB_HOST'),
+          DB_PORT: String(config.getOrThrow('DB_PORT')),
+          DB_USERNAME: config.getOrThrow<string>('DB_USERNAME'),
+          DB_PASSWORD: config.getOrThrow<string>('DB_PASSWORD'),
+          DB_DATABASE: config.getOrThrow<string>('DB_DATABASE'),
+        }),
 
         autoLoadEntities: true,
-        synchronize: false,
       }),
     }),
   ],

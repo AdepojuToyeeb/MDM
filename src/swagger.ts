@@ -5,7 +5,7 @@ export function setupSwagger(app: INestApplication): void {
   const config = new DocumentBuilder()
     .setTitle('MDM Engine API')
     .setDescription('API documentation for MDM Engine')
-    .setVersion('1.0')
+    .setVersion('1.0.0')
     .build();
 
   SwaggerModule.setup(
