@@ -1,5 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { ErrorDetailDto } from './common/dtos/error-detail-dto.js';
 
 export function setupSwagger(app: INestApplication): void {
   const config = new DocumentBuilder()
@@ -11,7 +12,10 @@ export function setupSwagger(app: INestApplication): void {
   SwaggerModule.setup(
     'docs',
     app,
-    () => SwaggerModule.createDocument(app, config),
+    () =>
+      SwaggerModule.createDocument(app, config, {
+        extraModels: [ErrorDetailDto],
+      }),
     { jsonDocumentUrl: 'swagger/json' },
   );
 }
