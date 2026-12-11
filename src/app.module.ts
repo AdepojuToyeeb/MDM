@@ -7,6 +7,8 @@ import { envValidationSchema } from './config/env.validation.js';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { createDatabaseConfig } from './config/database.config.js';
 import { TenantsModule } from './modules/tenants/tenants.module.js';
+import { APP_FILTER } from '@nestjs/core';
+import { GlobalExceptionFilter } from './common/filters/global-exception.filter.js';
 import { LoggerModule } from 'nestjs-pino';
 import { getLoggerConfig } from './config/logger.config.js';
 
@@ -59,6 +61,12 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     TenantsModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [
+    AppService,
+    {
+      provide: APP_FILTER,
+      useClass: GlobalExceptionFilter,
+    },
+  ],
 })
 export class AppModule {}
