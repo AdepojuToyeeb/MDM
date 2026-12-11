@@ -82,13 +82,12 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     }
 
     const problem = {
-      type: 'about:blank',
       title,
       status,
       detail,
       ...(code !== undefined && { code }),
       ...(errors !== undefined && { errors }),
-      ...(requestId !== undefined && { requestId }),
+      // ...(requestId !== undefined && { requestId }),
     };
 
     httpAdapter.setHeader(response, 'Content-Type', 'application/problem+json');
