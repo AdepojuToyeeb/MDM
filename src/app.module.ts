@@ -7,6 +7,8 @@ import { envValidationSchema } from './config/env.validation.js';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { createDatabaseConfig } from './config/database.config.js';
 import { TenantsModule } from './modules/tenants/tenants.module.js';
+import { LoggerModule } from 'nestjs-pino';
+import { getLoggerConfig } from './config/logger.config.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -43,6 +45,15 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
         autoLoadEntities: true,
       }),
+    }),
+    LoggerModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => {
+        const isProduction = config.get<string>('NODE_ENV') === 'production';
+
+        return getLoggerConfig(isProduction);
+      },
     }),
 
     TenantsModule,
