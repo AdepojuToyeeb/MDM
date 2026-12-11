@@ -1,14 +1,178 @@
-import { Controller } from '@nestjs/common';
-import { ApiHeader } from '@nestjs/swagger';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
 
+import {
+  ApiTags,
+  ApiHeader,
+  ApiOperation,
+  ApiCreatedResponse,
+  ApiBadRequestResponse,
+  ApiConflictResponse,
+  ApiExtraModels,
+  ApiParam,
+  ApiOkResponse,
+  ApiNotFoundResponse,
+  ApiInternalServerErrorResponse,
+  ApiNoContentResponse,
+} from '@nestjs/swagger';
+
+import { TenantsService } from './tenants.service.js';
+import { CreateTenantDto } from './dto/create-tenant.dto.js';
+import { TenantResponseDto } from './dto/tenant-response.dto.js';
+import { toTenantResponse } from './mapper/tenant.mapper.js';
+import { ErrorDetailDto } from '../../common/dtos/error-detail-dto.js';
+import {
+  badRequestResponse,
+  internalErrorResponse,
+  invalidUuidResponse,
+  tenantNotFoundResponse,
+  tenantSlugConflictResponse,
+} from '../../common/swagger/response.js';
+import { PaginatedTenantResponseDto } from './dto/paginated-tenant-response.dto.js';
+import { ListTenantsQueryDto } from './dto/get-tenants.dto.js';
+import { UpdateTenantDto } from './dto/update-tenant.dto.js';
+import { UpdateTenantStatusDto } from './dto/update-tenant-status.dto.js';
+
+@ApiTags('Tenants')
 @ApiHeader({
   name: 'X-API-Version',
-  description: 'API contract version',
   required: true,
   schema: {
     type: 'string',
     default: '1',
   },
 })
-@Controller('tenants')
-export class TenantsController {}
+@Controller({
+  path: 'tenants',
+  version: '1',
+})
+@ApiInternalServerErrorResponse(internalErrorResponse)
+@ApiExtraModels(ErrorDetailDto)
+export class TenantsController {
+  constructor(private readonly tenantsService: TenantsService) {}
+
+  @Post()
+  @ApiOperation({ summary: 'Create a tenant' })
+  @ApiCreatedResponse({
+    description: 'Tenant successfully created',
+    type: TenantResponseDto,
+  })
+  @ApiBadRequestResponse(badRequestResponse)
+  @ApiConflictResponse(tenantSlugConflictResponse)
+  async create(@Body() dto: CreateTenantDto): Promise<TenantResponseDto> {
+    const tenant = await this.tenantsService.create(dto);
+    return toTenantResponse(tenant);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Retrieve a tenant by ID' })
+  @ApiParam({
+    name: 'id',
+    type: String,
+    format: 'uuid',
+    description: 'Unique tenant identifier',
+  })
+  @ApiOkResponse({
+    description: 'Tenant successfully retrieved',
+    type: TenantResponseDto,
+  })
+  @ApiBadRequestResponse(invalidUuidResponse)
+  @ApiNotFoundResponse(tenantNotFoundResponse)
+  async findOne(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<TenantResponseDto> {
+    const tenant = await this.tenantsService.findOne(id);
+    return toTenantResponse(tenant);
+  }
+
+  @Get()
+  @ApiOperation({ summary: 'Retrieve paginated tenants' })
+  @ApiOkResponse({
+    description: 'Tenants successfully retrieved',
+    type: PaginatedTenantResponseDto,
+  })
+  @ApiBadRequestResponse(badRequestResponse)
+  async findAll(
+    @Query() query: ListTenantsQueryDto,
+  ): Promise<PaginatedTenantResponseDto> {
+    const result = await this.tenantsService.findAll(query);
+
+    return {
+      data: result.data.map(toTenantResponse),
+      meta: result.meta,
+    };
+  }
+
+  @Patch(':id')
+  @ApiOperation({ summary: 'Update a tenant' })
+  @ApiParam({
+    name: 'id',
+    type: String,
+    format: 'uuid',
+  })
+  @ApiOkResponse({
+    description: 'Tenant successfully updated',
+    type: TenantResponseDto,
+  })
+  @ApiBadRequestResponse(badRequestResponse)
+  @ApiNotFoundResponse(tenantNotFoundResponse)
+  @ApiConflictResponse(tenantSlugConflictResponse)
+  async update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateTenantDto,
+  ): Promise<TenantResponseDto> {
+    const tenant = await this.tenantsService.update(id, dto);
+
+    return toTenantResponse(tenant);
+  }
+
+  @Patch(':id/status')
+  @ApiOperation({ summary: 'Update tenant status' })
+  @ApiParam({
+    name: 'id',
+    type: String,
+    format: 'uuid',
+  })
+  @ApiOkResponse({
+    description: 'Tenant status successfully updated',
+    type: TenantResponseDto,
+  })
+  @ApiBadRequestResponse(badRequestResponse)
+  @ApiNotFoundResponse(tenantNotFoundResponse)
+  async updateStatus(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateTenantStatusDto,
+  ): Promise<TenantResponseDto> {
+    const tenant = await this.tenantsService.updateStatus(id, dto);
+
+    return toTenantResponse(tenant);
+  }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Delete a tenant' })
+  @ApiParam({
+    name: 'id',
+    type: String,
+    format: 'uuid',
+  })
+  @ApiNoContentResponse({
+    description: 'Tenant successfully deleted',
+  })
+  @ApiBadRequestResponse(invalidUuidResponse)
+  @ApiNotFoundResponse(tenantNotFoundResponse)
+  async remove(@Param('id', ParseUUIDPipe) id: string): Promise<void> {
+    await this.tenantsService.remove(id);
+  }
+}
