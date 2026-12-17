@@ -5,7 +5,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Brackets, FindOptionsWhere, IsNull, Repository } from 'typeorm';
+import { Brackets, IsNull, Repository } from 'typeorm';
 import { CreateTenantDto } from './dto/create-tenant.dto.js';
 import { Tenant } from '../../entities/tenant.entity.js';
 import { isUniqueViolation } from '../../database/utils/database-error.utils.js';

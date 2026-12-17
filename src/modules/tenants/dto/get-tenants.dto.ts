@@ -6,7 +6,6 @@ import { TenantSortField } from '../constants/enums.js';
 
 export class ListTenantsQueryDto extends PaginationQueryDto {
   @ApiPropertyOptional({
-    example: 'abc',
     maxLength: 100,
   })
   @IsOptional()
