@@ -1,6 +1,8 @@
-import { Entity, Column, Unique } from 'typeorm';
+import { Entity, Column, OneToMany, Unique } from 'typeorm';
+import type { Relation } from 'typeorm';
 import { TenantStatus } from '../constants/index.js';
 import { BaseModel } from './base.entity.js';
+import { TenantMembership } from './tenant-membership.entity.js';
 
 @Entity('tenants')
 @Unique('uq_tenants_slug', ['slug'])
@@ -20,4 +22,7 @@ export class Tenant extends BaseModel {
     default: TenantStatus.ACTIVE,
   })
   status!: TenantStatus;
+
+  @OneToMany(() => TenantMembership, (membership) => membership.tenant)
+  memberships?: Relation<TenantMembership[]>;
 }
