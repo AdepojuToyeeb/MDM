@@ -1,6 +1,6 @@
 import { Check, Column, Entity, OneToOne, Unique } from 'typeorm';
 import type { Relation } from 'typeorm';
-import { UserStatus } from '../constants/index.js';
+import { PlatformRole, UserStatus } from '../constants/index.js';
 import { BaseModel } from './base.entity.js';
 import { TenantMembership } from './tenant-membership.entity.js';
 
@@ -36,4 +36,12 @@ export class User extends BaseModel {
 
   @OneToOne(() => TenantMembership, (membership) => membership.user)
   membership?: Relation<TenantMembership> | null;
+
+  @Column({
+    name: 'platform_role',
+    type: 'enum',
+    enum: PlatformRole,
+    default: PlatformRole.NONE,
+  })
+  platformRole!: PlatformRole;
 }

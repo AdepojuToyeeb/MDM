@@ -18,10 +18,4 @@ export enum MembershipStatus {
   SUSPENDED = 'SUSPENDED',
 }
 
-// Tenant-scoped roles only. Platform-level roles (e.g. PLATFORM_ADMIN) are
-// deliberately excluded and will be modelled separately.
-export enum MembershipRole {
-  TENANT_ADMIN = 'TENANT_ADMIN',
-  OPERATOR = 'OPERATOR',
-  VIEWER = 'VIEWER',
-}
+export * from './platform-role.enum.js';

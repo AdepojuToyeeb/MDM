@@ -7,10 +7,11 @@ import {
   OneToOne,
 } from 'typeorm';
 import type { Relation } from 'typeorm';
-import { MembershipRole, MembershipStatus } from '../constants/index.js';
+import { MembershipStatus } from '../constants/index.js';
 import { BaseModel } from './base.entity.js';
 import { Tenant } from './tenant.entity.js';
 import { User } from './user.entity.js';
+import { Role } from './role.entity.js';
 
 @Entity('tenant_memberships')
 @Index('idx_tenant_memberships_tenant_id', ['tenantId'])
@@ -21,8 +22,26 @@ export class TenantMembership extends BaseModel {
   @Column({ name: 'tenant_id', type: 'uuid' })
   tenantId!: string;
 
-  @Column({ type: 'enum', enum: MembershipRole })
-  role!: MembershipRole;
+  @Column({ name: 'role_id', type: 'uuid' })
+  roleId!: string;
+
+  @ManyToOne(() => Role, (role) => role.memberships, {
+    nullable: false,
+    onDelete: 'RESTRICT',
+  })
+  @JoinColumn([
+    {
+      name: 'tenant_id',
+      referencedColumnName: 'tenantId',
+      foreignKeyConstraintName: 'fk_memberships_tenant_role',
+    },
+    {
+      name: 'role_id',
+      referencedColumnName: 'id',
+      foreignKeyConstraintName: 'fk_memberships_tenant_role',
+    },
+  ])
+  role?: Relation<Role>;
 
   @Column({
     type: 'enum',

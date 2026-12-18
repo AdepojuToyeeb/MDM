@@ -4,7 +4,6 @@ import { randomUUID } from 'node:crypto';
 import { DataSource, QueryFailedError } from 'typeorm';
 
 import { createDatabaseConfig } from '../src/config/database.config.js';
-import { MembershipRole } from '../src/constants/index.js';
 import { Tenant } from '../src/entities/tenant.entity.js';
 import { User } from '../src/entities/user.entity.js';
 import { TenantMembership } from '../src/entities/tenant-membership.entity.js';
@@ -77,7 +76,7 @@ describe.skipIf(!isTestDatabase)('users and tenant memberships schema', () => {
 
   const createMembership = (userId: string, tenantId: string) =>
     memberships().save(
-      memberships().create({ userId, tenantId, role: MembershipRole.VIEWER }),
+      memberships().create({ userId, tenantId }),
     );
 
   beforeAll(async () => {
