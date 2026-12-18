@@ -19,3 +19,5 @@ export enum MembershipStatus {
 }
 
 export * from './platform-role.enum.js';
+export * from './permission-key.enum.js';
+export * from './permission-registry.js';

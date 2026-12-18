@@ -25,7 +25,8 @@
     "migration:create": "npm run typeorm -- migration:create",
     "migration:run": "npm run typeorm -- migration:run -d src/database/data-source.ts",
     "migration:revert": "npm run typeorm -- migration:revert -d src/database/data-source.ts",
-    "migration:show": "npm run typeorm -- migration:show -d src/database/data-source.ts"
+    "migration:show": "npm run typeorm -- migration:show -d src/database/data-source.ts",
+    "permissions:sync": "node --loader ts-node/esm src/scripts/sync-permissions.ts"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
