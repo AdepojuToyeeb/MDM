@@ -1,8 +1,9 @@
-import { Check, Column, Entity, OneToOne, Unique } from 'typeorm';
+import { Check, Column, Entity, OneToMany, OneToOne, Unique } from 'typeorm';
 import type { Relation } from 'typeorm';
 import { PlatformRole, UserStatus } from '../constants/index.js';
 import { BaseModel } from './base.entity.js';
 import { TenantMembership } from './tenant-membership.entity.js';
+import { AuthSession } from './auth-session.entity.js';
 
 @Entity('users')
 // A plain unique constraint also covers soft-deleted rows, so an email stays
@@ -44,4 +45,7 @@ export class User extends BaseModel {
     default: PlatformRole.NONE,
   })
   platformRole!: PlatformRole;
+
+  @OneToMany(() => AuthSession, (session) => session.user)
+  sessions?: Relation<AuthSession[]>;
 }

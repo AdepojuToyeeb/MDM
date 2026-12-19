@@ -3,6 +3,7 @@ import { AppModule, ObserveInstrument } from './app.module.js';
 import { setupSwagger } from './swagger.js';
 import { ValidationPipe, VersioningType } from '@nestjs/common';
 import { Logger } from 'nestjs-pino';
+import cookieParser from 'cookie-parser';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
@@ -31,7 +32,7 @@ async function bootstrap() {
   );
 
   app.useLogger(app.get(Logger));
-
+  app.use(cookieParser());
   await app.listen(process.env.PORT ?? 3000);
 }
 await bootstrap();

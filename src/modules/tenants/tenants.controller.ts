@@ -25,6 +25,7 @@ import {
   ApiNotFoundResponse,
   ApiInternalServerErrorResponse,
   ApiNoContentResponse,
+  ApiBearerAuth,
 } from '@nestjs/swagger';
 
 import { TenantsService } from './tenants.service.js';
@@ -43,8 +44,10 @@ import { PaginatedTenantResponseDto } from './dto/paginated-tenant-response.dto.
 import { ListTenantsQueryDto } from './dto/get-tenants.dto.js';
 import { UpdateTenantDto } from './dto/update-tenant.dto.js';
 import { UpdateTenantStatusDto } from './dto/update-tenant-status.dto.js';
+import { PlatformOnly } from '../../common/decorators/route.decorator.js';
 
 @ApiTags('Tenants')
+@ApiBearerAuth()
 @ApiHeader({
   name: 'X-API-Version',
   required: true,
@@ -59,6 +62,7 @@ import { UpdateTenantStatusDto } from './dto/update-tenant-status.dto.js';
 })
 @ApiInternalServerErrorResponse(internalErrorResponse)
 @ApiExtraModels(ErrorDetailDto)
+@PlatformOnly()
 export class TenantsController {
   constructor(private readonly tenantsService: TenantsService) {}
 
