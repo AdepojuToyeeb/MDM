@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, PickType } from '@nestjs/swagger';
 import { TenantStatus } from '../../../constants/index.js';
 
 export class TenantResponseDto {
@@ -23,3 +23,8 @@ export class TenantResponseDto {
   @ApiProperty({ type: String, format: 'date-time' })
   updatedAt!: Date;
 }
+
+export class TenantSummaryDto extends PickType(TenantResponseDto, [
+  'id',
+  'name',
+] as const) {}

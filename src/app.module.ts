@@ -13,6 +13,11 @@ import { APP_FILTER } from '@nestjs/core';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter.js';
 import { LoggerModule } from 'nestjs-pino';
 import { getLoggerConfig } from './config/logger.config.js';
+import { PermissionsModule } from './modules/permissions/permissions.module.js';
+import { RolesModule } from './modules/roles/roles.module.js';
+import { EmailModule } from './modules/email/email.module.js';
+import { InvitationsModule } from './modules/invitations/invitations.module.js';
+import { AuthModule } from './modules/auth/auth.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -59,10 +64,14 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
         return getLoggerConfig(isProduction);
       },
     }),
-
+    AuthModule,
     TenantsModule,
     UsersModule,
     TenantMembershipsModule,
+    PermissionsModule,
+    RolesModule,
+    EmailModule,
+    InvitationsModule,
   ],
   controllers: [AppController],
   providers: [
