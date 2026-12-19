@@ -1,12 +1,13 @@
-import { ApiProperty } from '@nestjs/swagger';
-
 import {
   IsString,
   IsNotEmpty,
   Length,
   MaxLength,
   Matches,
+  ValidateIf,
 } from 'class-validator';
+
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 import { Transform } from 'class-transformer';
 
@@ -19,27 +20,37 @@ export class AcceptInvitationDto {
   @Matches(/^[a-f0-9]{64}$/)
   token!: string;
 
-  @ApiProperty({ example: 'John' })
+  @ApiPropertyOptional({
+    example: 'John',
+    description: 'Required for new accounts',
+  })
+  @ValidateIf((_object, value) => value !== undefined)
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @IsNotEmpty()
   @MaxLength(100)
-  firstName!: string;
+  firstName?: string;
 
-  @ApiProperty({ example: 'Doe' })
+  @ApiPropertyOptional({
+    example: 'Doe',
+    description: 'Required for new accounts',
+  })
+  @ValidateIf((_object, value) => value !== undefined)
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @IsNotEmpty()
   @MaxLength(100)
-  lastName!: string;
+  lastName?: string;
 
   @ApiProperty({
-    minLength: 15,
+    minLength: 1,
     maxLength: 128,
     writeOnly: true,
     format: 'password',
+    description:
+      'Existing password or a new password of at least 12 characters',
   })
   @IsString()
-  @Length(15, 128)
+  @Length(1, 128)
   password!: string;
 }

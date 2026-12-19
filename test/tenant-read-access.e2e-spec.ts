@@ -26,6 +26,7 @@ import { TenantMembership } from '../src/entities/tenant-membership.entity.js';
 import { InvitationsService } from '../src/modules/invitations/invitations.service.js';
 import { RolesService } from '../src/modules/roles/roles.service.js';
 import { UsersService } from '../src/modules/users/users.service.js';
+import { EmailService } from '../src/modules/email/email.service.js';
 import { PasswordService } from '../src/modules/auth/services/password.service.js';
 import { createIsolatedDatabase, isTestDatabase } from './isolated-database.js';
 
@@ -40,6 +41,7 @@ describe.skipIf(!isTestDatabase)('tenant read access over HTTP', () => {
   let database: Awaited<ReturnType<typeof createIsolatedDatabase>>;
   let app: INestApplication<App>;
   let db: DataSource;
+  const sendEmail = vi.fn().mockResolvedValue('test-message-id');
   let passwordHash: string;
   const password = 'test-fixture-password';
   const baseGrants = [
@@ -119,6 +121,8 @@ describe.skipIf(!isTestDatabase)('tenant read access over HTTP', () => {
       imports: [AppModule],
       controllers: [UnclassifiedController],
     })
+      .overrideProvider(EmailService)
+      .useValue({ send: sendEmail })
       .overrideProvider(DataSource)
       .useValue(db)
       .compile();
@@ -385,13 +389,74 @@ describe.skipIf(!isTestDatabase)('tenant read access over HTTP', () => {
         .update(staleContext, suspended.role.id, { name: 'Changed' }),
     ).rejects.toMatchObject(error);
     await expect(
-      app
-        .get(InvitationsService)
-        .create(staleContext, {
-          roleId: suspended.role.id,
-          email: 'invite@example.com',
-        }),
+      app.get(InvitationsService).create(staleContext, {
+        roleId: suspended.role.id,
+        email: 'invite@example.com',
+      }),
     ).rejects.toMatchObject(error);
+  });
+
+  it('creates, lists, resends and accepts invitations for existing accounts', async () => {
+    const account = await user('invited-existing');
+    const body = { email: account.email, roleId: first.role.id };
+    await api('post', 'invitations', admin).send(body).expect(400);
+    const created = await api('post', 'invitations', admin, first.tenant.id)
+      .send(body)
+      .expect(201);
+    expect(created.body.emailAccepted).toBe(true);
+    expect(
+      (
+        await api('post', 'invitations', admin, first.tenant.id)
+          .send(body)
+          .expect(409)
+      ).body.code,
+    ).toBe('INVITATION_ALREADY_PENDING');
+    const listed = await api('get', 'invitations', admin).expect(200);
+    expect(listed.body.items).toContainEqual(
+      expect.objectContaining({
+        id: created.body.id,
+        tenant: { id: first.tenant.id, name: first.tenant.name },
+      }),
+    );
+    expect(
+      (await api('get', 'invitations', catalogueReader).expect(403)).body.code,
+    ).toBe('INSUFFICIENT_PERMISSIONS');
+    await api(
+      'get',
+      'invitations/' + created.body.id,
+      admin,
+      second.tenant.id,
+    ).expect(404);
+    await api(
+      'post',
+      'invitations/' + created.body.id + '/resend',
+      admin,
+      first.tenant.id,
+    ).expect(200);
+    const email = sendEmail.mock.calls.at(-1)![0] as { text: string };
+    const url = email.text.split('\n').find((line) => line.startsWith('http'))!;
+    const token = new URL(url).searchParams.get('token');
+    await request(app.getHttpServer())
+      .post('/api/invitations/accept')
+      .set('X-API-Version', '1')
+      .send({ token, password: 'wrong-password' })
+      .expect(400);
+    const accepted = await request(app.getHttpServer())
+      .post('/api/invitations/accept')
+      .set('X-API-Version', '1')
+      .send({ token, password })
+      .expect(200);
+    expect(accepted.body.id).toBe(account.id);
+    expect(
+      await db
+        .getRepository(TenantMembership)
+        .findOneByOrFail({ userId: account.id }),
+    ).toMatchObject({ tenantId: first.tenant.id, roleId: first.role.id });
+    await request(app.getHttpServer())
+      .post('/api/invitations/accept')
+      .set('X-API-Version', '1')
+      .send({ token, password })
+      .expect(400);
   });
 
   it('denies a route with no authorization metadata, including for an admin', async () => {
