@@ -1,0 +1,49 @@
+import { Test } from '@nestjs/testing';
+import { ConfigService } from '@nestjs/config';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { TenantsModule } from '../modules/tenants/tenants.module.js';
+import { UsersModule } from '../modules/users/users.module.js';
+import { TenantMembershipsModule } from '../modules/tenant-memberships/tenant-memberships.module.js';
+import { RolesModule } from '../modules/roles/roles.module.js';
+import { PermissionsModule } from '../modules/permissions/permissions.module.js';
+import { AuthModule } from '../modules/auth/auth.module.js';
+import { InvitationsModule } from '../modules/invitations/invitations.module.js';
+import { AuthSession } from '../entities/auth-session.entity.js';
+import { Invitation } from '../entities/inviitation.entity.js';
+
+it('builds metadata for all registered entity relationships', async () => {
+  const module = await Test.createTestingModule({
+    imports: [
+      TypeOrmModule.forRootAsync({
+        useFactory: () => ({
+          type: 'postgres' as const,
+          autoLoadEntities: true,
+          manualInitialization: true,
+          retryAttempts: 1,
+        }),
+        dataSourceFactory: async (options) => {
+          const dataSource = new DataSource(options!);
+          await dataSource['buildMetadatas']();
+          return dataSource;
+        },
+      }),
+      TenantsModule,
+      UsersModule,
+      TenantMembershipsModule,
+      RolesModule,
+      PermissionsModule,
+      AuthModule,
+      InvitationsModule,
+    ],
+  })
+    .overrideProvider(ConfigService)
+    .useValue({ getOrThrow: () => 'ab'.repeat(32), get: () => undefined })
+    .compile();
+
+  const dataSource = module.get(DataSource);
+  expect(dataSource.hasMetadata(AuthSession)).toBe(true);
+  expect(dataSource.hasMetadata(Invitation)).toBe(true);
+
+  await module.close();
+});

@@ -3,18 +3,15 @@ import 'dotenv/config';
 import { randomUUID } from 'node:crypto';
 import { DataSource, QueryFailedError } from 'typeorm';
 
-import { createDatabaseConfig } from '../src/config/database.config.js';
+import {
+  createIsolatedDatabase,
+  isTestDatabase,
+  membershipMigrations,
+} from './isolated-database.js';
+import { Role } from '../src/entities/role.entity.js';
 import { Tenant } from '../src/entities/tenant.entity.js';
 import { User } from '../src/entities/user.entity.js';
 import { TenantMembership } from '../src/entities/tenant-membership.entity.js';
-import { CreateTenants1796947387188 } from '../src/database/migrations/1796947387188-CreateTenants.js';
-import { RenameTenantConstraints1797017861060 } from '../src/database/migrations/1797017861060-RenameTenantConstraints.js';
-import { CreateUsersAndTenantMemberships1797033109462 } from '../src/database/migrations/1797033109462-CreateUsersAndTenantMemberships.js';
-
-// These tests run real migrations (including a revert) and truncate tables, so
-// they only run against a database whose name ends in "_test".
-const isTestDatabase = process.env.DB_DATABASE?.endsWith('_test') ?? false;
-
 const UNIQUE_VIOLATION = '23505';
 const FOREIGN_KEY_VIOLATION = '23503';
 const CHECK_VIOLATION = '23514';
@@ -74,34 +71,30 @@ describe.skipIf(!isTestDatabase)('users and tenant memberships schema', () => {
     return tenants().save(tenants().create({ name: slug, slug }));
   };
 
-  const createMembership = (userId: string, tenantId: string) =>
-    memberships().save(
-      memberships().create({ userId, tenantId }),
+  async function createMembership(
+    userId: string,
+    tenantId: string,
+    roleId?: string,
+  ) {
+    const role =
+      roleId ??
+      (
+        await dataSource
+          .getRepository(Role)
+          .save({ tenantId, name: randomUUID() })
+      ).id;
+    return memberships().save(
+      memberships().create({ userId, tenantId, roleId: role }),
     );
+  }
 
+  let database: Awaited<ReturnType<typeof createIsolatedDatabase>>;
   beforeAll(async () => {
-    dataSource = new DataSource({
-      ...createDatabaseConfig(process.env),
-      entities: [Tenant, User, TenantMembership],
-      migrations: [
-        CreateTenants1796947387188,
-        RenameTenantConstraints1797017861060,
-        CreateUsersAndTenantMemberships1797033109462,
-      ],
-      migrationsTableName: 'migrations',
-    });
-
-    await dataSource.initialize();
-    await dataSource.runMigrations();
+    database = await createIsolatedDatabase();
+    dataSource = database.source;
   });
-
   afterAll(async () => {
-    if (dataSource?.isInitialized) {
-      await dataSource.query(
-        'TRUNCATE "tenant_memberships", "users", "tenants"',
-      );
-      await dataSource.destroy();
-    }
+    await database?.close();
   });
 
   describe('users', () => {
@@ -223,8 +216,12 @@ describe.skipIf(!isTestDatabase)('users and tenant memberships schema', () => {
     it('rejects a membership for a nonexistent tenant', async () => {
       const user = await createUser();
 
+      const tenant = await createTenant();
+      const role = await dataSource
+        .getRepository(Role)
+        .save({ tenantId: tenant.id, name: 'Reader' });
       await expectDbError(
-        createMembership(user.id, randomUUID()),
+        createMembership(user.id, randomUUID(), role.id),
         FOREIGN_KEY_VIOLATION,
         'fk_tenant_memberships_tenant_id',
       );
@@ -252,7 +249,7 @@ describe.skipIf(!isTestDatabase)('users and tenant memberships schema', () => {
       );
     });
 
-    it('loads a user\'s membership as a single object', async () => {
+    it("loads a user's membership as a single object", async () => {
       const [user, tenant] = await Promise.all([createUser(), createTenant()]);
       const membership = await createMembership(user.id, tenant.id);
 
@@ -293,8 +290,16 @@ describe.skipIf(!isTestDatabase)('users and tenant memberships schema', () => {
   });
 
   describe('migration', () => {
+    let historical: Awaited<ReturnType<typeof createIsolatedDatabase>>;
+    beforeAll(async () => {
+      historical = await createIsolatedDatabase(membershipMigrations);
+    });
+    afterAll(async () => {
+      await historical?.close();
+    });
+
     const tableExists = async (table: string) => {
-      const rows: { exists: boolean }[] = await dataSource.query(
+      const rows: { exists: boolean }[] = await historical.source.query(
         'SELECT to_regclass($1) IS NOT NULL AS "exists"',
         [`public.${table}`],
       );
@@ -302,7 +307,7 @@ describe.skipIf(!isTestDatabase)('users and tenant memberships schema', () => {
     };
 
     const enumExists = async (name: string) => {
-      const rows: unknown[] = await dataSource.query(
+      const rows: unknown[] = await historical.source.query(
         'SELECT 1 FROM pg_type WHERE typname = $1',
         [name],
       );
@@ -310,9 +315,7 @@ describe.skipIf(!isTestDatabase)('users and tenant memberships schema', () => {
     };
 
     it('reverts and re-applies cleanly', async () => {
-      await dataSource.query('TRUNCATE "tenant_memberships", "users"');
-
-      await dataSource.undoLastMigration();
+      await historical.source.undoLastMigration();
 
       expect(await tableExists('users')).toBe(false);
       expect(await tableExists('tenant_memberships')).toBe(false);
@@ -321,7 +324,7 @@ describe.skipIf(!isTestDatabase)('users and tenant memberships schema', () => {
       expect(await enumExists('tenant_memberships_status_enum')).toBe(false);
       expect(await tableExists('tenants')).toBe(true);
 
-      const applied = await dataSource.runMigrations();
+      const applied = await historical.source.runMigrations();
 
       expect(applied.map((migration) => migration.name)).toEqual([
         'CreateUsersAndTenantMemberships1797033109462',

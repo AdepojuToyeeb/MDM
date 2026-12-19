@@ -1,0 +1,78 @@
+import 'dotenv/config';
+import { randomUUID } from 'node:crypto';
+import { DataSource, type MigrationInterface } from 'typeorm';
+import { createDatabaseConfig } from '../src/config/database.config.js';
+import { Tenant } from '../src/entities/tenant.entity.js';
+import { User } from '../src/entities/user.entity.js';
+import { TenantMembership } from '../src/entities/tenant-membership.entity.js';
+import { Role } from '../src/entities/role.entity.js';
+import { Permission } from '../src/entities/permission.entity.js';
+import { RolePermission } from '../src/entities/role-permission.entity.js';
+import { AuthSession } from '../src/entities/auth-session.entity.js';
+import { Invitation } from '../src/entities/inviitation.entity.js';
+import { CreateTenants1796947387188 } from '../src/database/migrations/1796947387188-CreateTenants.js';
+import { RenameTenantConstraints1797017861060 } from '../src/database/migrations/1797017861060-RenameTenantConstraints.js';
+import { CreateUsersAndTenantMemberships1797033109462 } from '../src/database/migrations/1797033109462-CreateUsersAndTenantMemberships.js';
+import { CreateIamSchema1797611929182 } from '../src/database/migrations/1797611929182-CreateIamSchema.js';
+import { CreateInvitations1797677586041 } from '../src/database/migrations/1797677586041-CreateInvitations.js';
+import { CreateAuthSessions1797698154551 } from '../src/database/migrations/1797698154551-CreateAuthSessions.js';
+
+export const isTestDatabase =
+  process.env.DB_DATABASE?.endsWith('_test') === true;
+export const membershipMigrations = [
+  CreateTenants1796947387188,
+  RenameTenantConstraints1797017861060,
+  CreateUsersAndTenantMemberships1797033109462,
+];
+
+// Each suite owns a fresh database because the migrations explicitly target public.
+export async function createIsolatedDatabase(
+  migrations: (new () => MigrationInterface)[] = [
+    ...membershipMigrations,
+    CreateIamSchema1797611929182,
+    CreateInvitations1797677586041,
+    CreateAuthSessions1797698154551,
+  ],
+) {
+  if (!isTestDatabase)
+    throw new Error('Set DB_DATABASE to a dedicated *_test database.');
+  const config = createDatabaseConfig(process.env);
+  const admin = await new DataSource(config).initialize();
+  const database = 'mdm_' + randomUUID().replaceAll('-', '') + '_test';
+  const source = new DataSource({
+    ...createDatabaseConfig({ ...process.env, DB_DATABASE: database }),
+    entities: [
+      Tenant,
+      User,
+      TenantMembership,
+      Role,
+      Permission,
+      RolePermission,
+      AuthSession,
+      Invitation,
+    ],
+    migrations,
+  });
+  async function close() {
+    try {
+      if (source.isInitialized) await source.destroy();
+      await admin.query('DROP DATABASE "' + database + '"');
+    } finally {
+      await admin.destroy();
+    }
+  }
+  try {
+    await admin.query('CREATE DATABASE "' + database + '"');
+  } catch (error) {
+    await admin.destroy();
+    throw error;
+  }
+  try {
+    await source.initialize();
+    await source.runMigrations();
+    return { source, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
