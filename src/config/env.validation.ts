@@ -16,4 +16,18 @@ export const envValidationSchema = Joi.object({
   DB_PASSWORD: Joi.string().required(),
 
   DB_DATABASE: Joi.string().required(),
+
+  AWS_REGION: Joi.string().required(),
+
+  EMAIL_FROM: Joi.string().email().required(),
+
+  APP_WEB_URL: Joi.string()
+    .uri({ scheme: ['http', 'https'] })
+    .required(),
+
+  JWT_SECRET: Joi.string().hex().length(64).required(),
+
+  JWT_ISSUER: Joi.string().required(),
+
+  JWT_AUDIENCE: Joi.string().required(),
 });
