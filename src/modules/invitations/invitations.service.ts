@@ -367,10 +367,12 @@ export class InvitationsService {
       });
 
       return true;
-    } catch {
-      this.logger.warn(
-        `Email sending could not be confirmed for invitation ${invitation.id}`,
-      );
+    } catch (error: unknown) {
+      this.logger.warn({
+        message: 'Email sending could not be confirmed',
+        invitationId: invitation.id,
+        error: error instanceof Error ? error.name : 'UnknownError',
+      });
 
       return false;
     }
