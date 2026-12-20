@@ -27,7 +27,7 @@
     "migration:revert": "npm run typeorm -- migration:revert -d src/database/data-source.ts",
     "migration:show": "npm run typeorm -- migration:show -d src/database/data-source.ts",
     "permissions:sync": "node --loader ts-node/esm src/scripts/sync-permissions.ts",
-    "admin:bootstrap": "node --loader ts-node/esm src/scripts/bootstrap-admin.ts",
+    "admin:create": "node --loader ts-node/esm src/scripts/create-admin.ts",
     "email:test": "npm run build && node dist/scripts/test-email.js"
   },
   "dependencies": {

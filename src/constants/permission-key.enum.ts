@@ -11,4 +11,7 @@ export enum PermissionKey {
   USERS_UPDATE = 'users:update',
   USERS_SUSPEND = 'users:suspend',
   USERS_DELETE = 'users:delete',
+  USERS_RESTORE = 'users:restore',
+
+  AUDIT_LOGS_READ = 'audit-logs:read',
 }

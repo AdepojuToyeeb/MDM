@@ -1,3 +1,11 @@
+import { AuditService } from '../audit-logs/audit.service.js';
+import {
+  AuditAction,
+  AuditActorType,
+  AuditResourceType,
+  TenantStatus,
+} from '../../constants/index.js';
+import type { AuthenticatedIdentity } from '../../common/types/auth.type.js';
 import {
   Injectable,
   ConflictException,
@@ -20,16 +28,33 @@ export class TenantsService {
   constructor(
     @InjectRepository(Tenant)
     private readonly tenantRepository: Repository<Tenant>,
+    private readonly auditService: AuditService,
   ) {}
 
-  async create(dto: CreateTenantDto): Promise<Tenant> {
-    const tenant = this.tenantRepository.create({
-      name: dto.name,
-      slug: dto.slug,
-    });
-
+  async create(
+    dto: CreateTenantDto,
+    identity: AuthenticatedIdentity,
+  ): Promise<Tenant> {
     try {
-      return await this.tenantRepository.save(tenant);
+      return await this.tenantRepository.manager.transaction(
+        async (manager) => {
+          const repository = manager.getRepository(Tenant);
+          const tenant = await repository.save(
+            repository.create({ name: dto.name, slug: dto.slug }),
+          );
+          await this.auditService.record(manager, {
+            tenantId: tenant.id,
+            actorId: identity.userId,
+            actorType: AuditActorType.USER,
+            action: AuditAction.TENANT_CREATED,
+            resourceType: AuditResourceType.TENANT,
+            resourceId: tenant.id,
+            requestId: identity.requestId,
+            metadata: { name: tenant.name, slug: tenant.slug },
+          });
+          return tenant;
+        },
+      );
     } catch (error) {
       if (isUniqueViolation(error, 'uq_tenants_slug')) {
         throw new ConflictException({
@@ -37,7 +62,6 @@ export class TenantsService {
           message: 'Tenant slug already exists',
         });
       }
-
       throw error;
     }
   }
@@ -101,7 +125,11 @@ export class TenantsService {
     };
   }
 
-  async update(id: string, dto: UpdateTenantDto): Promise<Tenant> {
+  async update(
+    id: string,
+    dto: UpdateTenantDto,
+    identity: AuthenticatedIdentity,
+  ): Promise<Tenant> {
     const changes: Partial<Tenant> = {};
 
     if (dto.name !== undefined) {
@@ -120,20 +148,40 @@ export class TenantsService {
     }
 
     try {
-      const result = await this.tenantRepository.update(
-        {
-          id,
-          deletedAt: IsNull(),
+      return await this.tenantRepository.manager.transaction(
+        async (manager) => {
+          const repository = manager.getRepository(Tenant);
+          const tenant = await repository.findOne({
+            where: { id },
+            lock: { mode: 'pessimistic_write' },
+          });
+          if (!tenant) {
+            throw new NotFoundException({
+              code: ErrorCode.TENANT_NOT_FOUND,
+              message: 'Tenant not found',
+            });
+          }
+          const previous = { name: tenant.name, slug: tenant.slug };
+          const current = {
+            name: dto.name ?? tenant.name,
+            slug: dto.slug ?? tenant.slug,
+          };
+          if (current.name === previous.name && current.slug === previous.slug)
+            return tenant;
+          await repository.update({ id, deletedAt: IsNull() }, changes);
+          await this.auditService.record(manager, {
+            tenantId: id,
+            actorId: identity.userId,
+            actorType: AuditActorType.USER,
+            action: AuditAction.TENANT_UPDATED,
+            resourceType: AuditResourceType.TENANT,
+            resourceId: id,
+            requestId: identity.requestId,
+            metadata: { previous, current },
+          });
+          return repository.findOneByOrFail({ id });
         },
-        changes,
       );
-
-      if (!result.affected) {
-        throw new NotFoundException({
-          code: ErrorCode.TENANT_NOT_FOUND,
-          message: 'Tenant not found',
-        });
-      }
     } catch (error) {
       if (isUniqueViolation(error, 'uq_tenants_slug')) {
         throw new ConflictException({
@@ -141,51 +189,69 @@ export class TenantsService {
           message: 'Tenant slug already exists',
         });
       }
-
       throw error;
     }
-
-    return this.findOne(id);
   }
 
-  async updateStatus(id: string, dto: UpdateTenantStatusDto): Promise<Tenant> {
-    const tenant = await this.findOne(id);
-
-    if (tenant.status === dto.status) {
-      return tenant;
-    }
-
-    const result = await this.tenantRepository.update(
-      {
-        id,
-        deletedAt: IsNull(),
-      },
-      {
-        status: dto.status,
-      },
-    );
-
-    if (!result.affected) {
-      throw new NotFoundException({
-        code: ErrorCode.TENANT_NOT_FOUND,
-        message: 'Tenant not found',
+  async updateStatus(
+    id: string,
+    dto: UpdateTenantStatusDto,
+    identity: AuthenticatedIdentity,
+  ): Promise<Tenant> {
+    return this.tenantRepository.manager.transaction(async (manager) => {
+      const repository = manager.getRepository(Tenant);
+      const tenant = await repository.findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
       });
-    }
-
-    return this.findOne(id);
-  }
-
-  async remove(id: string): Promise<void> {
-  const result = await this.tenantRepository.softDelete({
-    id,
-    deletedAt: IsNull(),
-  });
-
-  if (!result.affected) {
-    throw new NotFoundException({
-      code: ErrorCode.TENANT_NOT_FOUND,
-      message: 'Tenant not found',
+      if (!tenant) {
+        throw new NotFoundException({
+          code: ErrorCode.TENANT_NOT_FOUND,
+          message: 'Tenant not found',
+        });
+      }
+      if (tenant.status === dto.status) return tenant;
+      await repository.update(
+        { id, deletedAt: IsNull() },
+        { status: dto.status },
+      );
+      await this.auditService.record(manager, {
+        tenantId: id,
+        actorId: identity.userId,
+        actorType: AuditActorType.USER,
+        action:
+          dto.status === TenantStatus.SUSPENDED
+            ? AuditAction.TENANT_SUSPENDED
+            : AuditAction.TENANT_REACTIVATED,
+        resourceType: AuditResourceType.TENANT,
+        resourceId: id,
+        requestId: identity.requestId,
+        metadata: { previousStatus: tenant.status, newStatus: dto.status },
+      });
+      return repository.findOneByOrFail({ id });
     });
   }
-}
+
+  async remove(id: string, identity: AuthenticatedIdentity): Promise<void> {
+    await this.tenantRepository.manager.transaction(async (manager) => {
+      const result = await manager
+        .getRepository(Tenant)
+        .softDelete({ id, deletedAt: IsNull() });
+      if (!result.affected) {
+        throw new NotFoundException({
+          code: ErrorCode.TENANT_NOT_FOUND,
+          message: 'Tenant not found',
+        });
+      }
+      await this.auditService.record(manager, {
+        tenantId: id,
+        actorId: identity.userId,
+        actorType: AuditActorType.USER,
+        action: AuditAction.TENANT_DELETED,
+        resourceType: AuditResourceType.TENANT,
+        resourceId: id,
+        requestId: identity.requestId,
+      });
+    });
+  }
 }

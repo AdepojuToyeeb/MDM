@@ -37,8 +37,9 @@ export const CurrentTenantContext = createParamDecorator(
     return {
       userId: identity.userId,
       tenantId,
-      platformRole: identity.platformRole,
+      systemRole: identity.systemRole,
       permissions: identity.permissions,
+      requestId: request.id == null ? null : String(request.id),
     };
   },
 );

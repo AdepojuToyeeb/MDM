@@ -1,19 +1,21 @@
-import type { PermissionKey, PlatformRole } from '../../constants/index.js';
+import type { PermissionKey, SystemRole } from '../../constants/index.js';
 
 export interface TenantAccessContext {
   userId: string;
   tenantId: string;
-  platformRole: PlatformRole;
+  systemRole: SystemRole;
   permissions: readonly PermissionKey[];
+  requestId: string | null;
 }
 
 export type ReadScope =
   | ({ kind: 'tenant' } & Pick<
       TenantAccessContext,
-      'tenantId' | 'platformRole' | 'permissions'
+      'tenantId' | 'systemRole' | 'permissions'
     >)
   | {
       kind: 'global';
-      platformRole: PlatformRole.PLATFORM_ADMIN;
+      systemRole: SystemRole.SYSTEM_ADMIN;
       permissions: readonly PermissionKey[];
+
     };

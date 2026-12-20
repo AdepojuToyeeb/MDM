@@ -1,3 +1,4 @@
+import { AuditService } from '../audit-logs/audit.service.js';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
@@ -11,6 +12,7 @@ describe('InvitationsService', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        AuditService,
         InvitationsService,
         { provide: DataSource, useValue: {} },
         { provide: EmailService, useValue: {} },

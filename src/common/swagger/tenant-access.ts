@@ -30,15 +30,15 @@ export const ApiTenantSelection = (mode: 'list' | 'scoped') =>
       schema: { type: 'string', format: 'uuid' },
       description:
         mode === 'list'
-          ? 'Platform administrators may omit this header to list across active and suspended tenants, or select one tenant. Tenant users can only select their own tenant.'
-          : 'Required for platform administrators. Tenant users may omit this header or select their own active tenant.',
+          ? 'System administrators may omit this header to list across active and suspended tenants, or select one tenant. Tenant users can only select their own tenant.'
+          : 'Required for system administrators. Tenant users may omit this header or select their own active tenant.',
     }),
     ApiBadRequestResponse({
       ...badRequestResponse,
       description:
         mode === 'list'
           ? 'Invalid pagination or tenant ID.'
-          : 'Invalid request or tenant ID. Platform administrators must supply X-Tenant-ID.',
+          : 'Invalid request or tenant ID. System administrators must supply X-Tenant-ID.',
     }),
     ApiNotFoundResponse({
       ...tenantNotFoundResponse,
@@ -46,15 +46,18 @@ export const ApiTenantSelection = (mode: 'list' | 'scoped') =>
     }),
   );
 
-export const ApiListResponse = (item: Type) =>
+export const ApiListResponse = (
+  item: Type,
+  field: 'items' | 'data' = 'items',
+) =>
   applyDecorators(
     ApiExtraModels(item),
     ApiOkResponse({
       schema: {
         type: 'object',
-        required: ['items', 'total', 'page', 'limit'],
+        required: [field, 'total', 'page', 'limit'],
         properties: {
-          items: { type: 'array', items: { $ref: getSchemaPath(item) } },
+          [field]: { type: 'array', items: { $ref: getSchemaPath(item) } },
           total: { type: 'integer' },
           page: { type: 'integer' },
           limit: { type: 'integer' },

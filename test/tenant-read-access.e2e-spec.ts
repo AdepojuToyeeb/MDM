@@ -13,7 +13,7 @@ import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module.js';
 import {
   PermissionKey,
-  PlatformRole,
+  SystemRole,
   TenantStatus,
   MembershipStatus,
 } from '../src/constants/index.js';
@@ -67,13 +67,13 @@ describe.skipIf(!isTestDatabase)('tenant read access over HTTP', () => {
     return tenantId === undefined ? call : call.set('X-Tenant-ID', tenantId);
   }
 
-  async function user(label: string, platformRole = PlatformRole.NONE) {
+  async function user(label: string, systemRole = SystemRole.NONE) {
     return db.getRepository(User).save({
       firstName: label,
       lastName: 'Example',
       email: label + '@example.com',
       passwordHash,
-      platformRole,
+      systemRole,
     });
   }
 
@@ -150,9 +150,9 @@ describe.skipIf(!isTestDatabase)('tenant read access over HTTP', () => {
     suspended = await organization('suspended', [], TenantStatus.SUSPENDED);
     deleted = await organization('deleted', []);
     await db.getRepository(Tenant).softDelete(deleted.tenant.id);
-    const platform = await user('admin', PlatformRole.PLATFORM_ADMIN);
+    const administrator = await user('admin', SystemRole.SYSTEM_ADMIN);
     colleague = await user('colleague');
-    for (const account of [platform, colleague]) {
+    for (const account of [administrator, colleague]) {
       await db.getRepository(TenantMembership).insert({
         userId: account.id,
         tenantId: first.tenant.id,
@@ -171,7 +171,7 @@ describe.skipIf(!isTestDatabase)('tenant read access over HTTP', () => {
       .save({ tenantId: first.tenant.id, name: 'Removed' });
     await db.getRepository(Role).softDelete(removedRole.id);
     [admin, member, catalogueReader] = await Promise.all([
-      login(platform),
+      login(administrator),
       login(first.account),
       login(second.account),
     ]);
@@ -198,8 +198,8 @@ describe.skipIf(!isTestDatabase)('tenant read access over HTTP', () => {
           .query({ limit: 1, page })
           .expect(200);
         expect(body).toMatchObject({ total: expected.length, limit: 1, page });
-        expect(body.items).toHaveLength(1);
-        const [row] = body.items;
+        expect(body.data).toHaveLength(1);
+        const [row] = body.data;
         const org = orgs.find((org) => expectedRows(org).includes(row.id))!;
         expect(row.tenantId).toBe(org.tenant.id);
         expect(row.tenant).toEqual({
@@ -226,7 +226,7 @@ describe.skipIf(!isTestDatabase)('tenant read access over HTTP', () => {
           200,
         );
         expect(body.total).toBe(expectedRows(org).length);
-        expect(body.items.map((row: { id: string }) => row.id).sort()).toEqual(
+        expect(body.data.map((row: { id: string }) => row.id).sort()).toEqual(
           expectedRows(org).sort(),
         );
       }
@@ -236,7 +236,7 @@ describe.skipIf(!isTestDatabase)('tenant read access over HTTP', () => {
       for (const header of [undefined, first.tenant.id]) {
         const { body } = await api('get', path, member, header).expect(200);
         expect(body.total).toBe(expectedRows(first).length);
-        expect(body.items.map((row: { id: string }) => row.id).sort()).toEqual(
+        expect(body.data.map((row: { id: string }) => row.id).sort()).toEqual(
           expectedRows(first).sort(),
         );
       }
@@ -256,7 +256,7 @@ describe.skipIf(!isTestDatabase)('tenant read access over HTTP', () => {
       }
     });
 
-    it('requires an active selection for platform detail reads', async () => {
+    it('requires an active selection for system detail reads', async () => {
       const detail = path + '/' + expectedRows(suspended)[0];
       expect((await api('get', detail, admin).expect(400)).body.code).toBe(
         'TENANT_ID_REQUIRED',
@@ -350,7 +350,7 @@ describe.skipIf(!isTestDatabase)('tenant read access over HTTP', () => {
     ).toBe(baseGrants.length);
   });
 
-  it('allows scoped writes for both a platform admin and an authorized member', async () => {
+  it('allows scoped writes for both a system admin and an authorized member', async () => {
     for (const [token, header] of [
       [admin, first.tenant.id],
       [member, undefined],
@@ -374,8 +374,9 @@ describe.skipIf(!isTestDatabase)('tenant read access over HTTP', () => {
     const staleContext = {
       userId: first.account.id,
       tenantId: suspended.tenant.id,
-      platformRole: PlatformRole.PLATFORM_ADMIN,
+      systemRole: SystemRole.SYSTEM_ADMIN,
       permissions: [],
+      requestId: null,
     };
     const error = { response: { code: 'TENANT_NOT_FOUND' } };
     await expect(
@@ -412,7 +413,7 @@ describe.skipIf(!isTestDatabase)('tenant read access over HTTP', () => {
       ).body.code,
     ).toBe('INVITATION_ALREADY_PENDING');
     const listed = await api('get', 'invitations', admin).expect(200);
-    expect(listed.body.items).toContainEqual(
+    expect(listed.body.data).toContainEqual(
       expect.objectContaining({
         id: created.body.id,
         tenant: { id: first.tenant.id, name: first.tenant.name },
@@ -457,6 +458,59 @@ describe.skipIf(!isTestDatabase)('tenant read access over HTTP', () => {
       .set('X-API-Version', '1')
       .send({ token, password })
       .expect(400);
+  });
+
+  it('restricts accounts to system admins, filters systemRole and revokes credentials', async () => {
+    await api('get', 'accounts', member).expect(403);
+    await api('get', 'accounts', admin)
+      .query({ systemRole: 'invalid' })
+      .expect(400);
+    const listed = await api('get', 'accounts', admin)
+      .query({ systemRole: SystemRole.SYSTEM_ADMIN })
+      .expect(200);
+    expect(listed.body.data).toHaveLength(1);
+    const administrator = listed.body.data[0];
+    expect(administrator.systemRole).toBe(SystemRole.SYSTEM_ADMIN);
+    expect(administrator).not.toHaveProperty('platformRole');
+    const identity = await api('get', 'auth/me', admin).expect(200);
+    expect(identity.body.systemRole).toBe(SystemRole.SYSTEM_ADMIN);
+    await api('patch', 'accounts/' + administrator.id + '/status', admin)
+      .send({ status: 'SUSPENDED' })
+      .expect(403);
+    await api('delete', 'accounts/' + administrator.id, admin).expect(403);
+    const account = await user('account-without-membership');
+    const read = await api('get', 'accounts/' + account.id, admin).expect(200);
+    expect(read.body).toMatchObject({
+      systemRole: SystemRole.NONE,
+      membership: null,
+    });
+    const ordinary = await api('get', 'accounts', admin)
+      .query({ systemRole: SystemRole.NONE })
+      .expect(200);
+    expect(ordinary.body.data).toContainEqual(
+      expect.objectContaining({ id: account.id }),
+    );
+    const tenantUsers = await api('get', 'users', admin).expect(200);
+    expect(tenantUsers.body.data.map((row: User) => row.id)).not.toContain(
+      account.id,
+    );
+    const secondAdmin = await user(
+      'second-administrator',
+      SystemRole.SYSTEM_ADMIN,
+    );
+    const secondToken = await login(secondAdmin);
+    await api('patch', 'accounts/' + secondAdmin.id + '/status', admin)
+      .send({ status: 'SUSPENDED' })
+      .expect(204);
+    await api('get', 'auth/me', secondToken).expect(401);
+    await api('patch', 'accounts/' + secondAdmin.id + '/status', admin)
+      .send({ status: 'ACTIVE' })
+      .expect(204);
+    await api('delete', 'accounts/' + secondAdmin.id, admin).expect(204);
+    expect(
+      await db.getRepository(User).findOneBy({ id: secondAdmin.id }),
+    ).toBeNull();
+    await api('delete', 'accounts/' + account.id, admin).expect(204);
   });
 
   it('denies a route with no authorization metadata, including for an admin', async () => {

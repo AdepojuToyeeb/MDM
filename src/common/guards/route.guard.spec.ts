@@ -2,7 +2,7 @@ import { ForbiddenException } from '@nestjs/common';
 import type { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { DataSource } from 'typeorm';
-import { PermissionKey, PlatformRole } from '../../constants/index.js';
+import { PermissionKey, SystemRole } from '../../constants/index.js';
 import { RolesController } from '../../modules/roles/roles.controller.js';
 import { UsersController } from '../../modules/users/users.controller.js';
 import { RouteAccessGuard } from './route.guard.js';
@@ -21,7 +21,7 @@ describe('permission-protected routes', () => {
       auth: {
         userId: 'user',
         sessionId: 'session',
-        platformRole: PlatformRole.NONE,
+        systemRole: SystemRole.NONE,
         tenantId,
         permissions,
       },

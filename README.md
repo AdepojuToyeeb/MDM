@@ -125,3 +125,32 @@ Nest is an MIT-licensed open source project. It can grow thanks to the sponsors 
 
 Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
 # MDM
+
+
+## Accounts and tenant users
+
+Accounts and tenant users are API-level representations of the existing
+`users` and `tenant_memberships` tables. An account is the global identity
+stored in `users`, with a `systemRole` of `NONE` or `SYSTEM_ADMIN`.
+There is no separate accounts table.
+
+System administrators manage global identities through `GET /api/accounts`,
+`GET /api/accounts/:id`, `PATCH /api/accounts/:id/status`, and
+`DELETE /api/accounts/:id`. Listing accepts an optional `systemRole` filter.
+These endpoints require system administrator access, bearer authentication,
+and `X-API-Version: 1`. Account suspension and removal revoke credentials.
+The existing self-protection and last active system administrator checks apply.
+
+The Users API represents tenant memberships together with their user identities
+and roles. It excludes system administrators and users without a non-deleted
+membership. Ordinary users remain scoped to their verified tenant membership
+and permissions. Explicitly global-capable listings let system administrators
+omit `X-Tenant-ID` to read across tenants, including suspended tenants.
+Tenant-scoped detail reads and mutations continue requiring a validated
+active tenant selection for system administrators. Permission delegation rules
+continue to apply.
+
+The reversible `RenameSystemRole1797724929397` migration renames the users role
+column, PostgreSQL enum type, and administrator enum value in place.
+Apply it before running the renamed application against an existing database.
+Rollback restores the previous schema and role value for the previous application.

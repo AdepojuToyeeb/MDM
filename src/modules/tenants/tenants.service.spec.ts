@@ -1,3 +1,4 @@
+import { AuditService } from '../audit-logs/audit.service.js';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { TenantsService } from './tenants.service.js';
@@ -20,6 +21,7 @@ describe('TenantsService', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        { provide: AuditService, useValue: { record: vi.fn() } },
         TenantsService,
         { provide: getRepositoryToken(Tenant), useValue: tenantRepository },
       ],

@@ -1,5 +1,7 @@
+import type { AuthenticatedRequest } from '../../common/types/auth.type.js';
 import {
   Controller,
+  Req,
   Get,
   Post,
   Body,
@@ -60,7 +62,7 @@ export class InvitationsController {
   @ApiHeader({
     name: 'X-Tenant-ID',
     required: false,
-    description: 'Required for platform administrators',
+    description: 'Required for system administrators',
   })
   @RequirePermissions(PermissionKey.USERS_CREATE)
   @HttpCode(HttpStatus.CREATED)
@@ -164,9 +166,13 @@ export class InvitationsController {
     summary: 'Accept an invitation',
   })
   async accept(
+    @Req() request: AuthenticatedRequest,
     @Body()
     dto: AcceptInvitationDto,
   ) {
-    return this.invitationsService.accept(dto);
+    return this.invitationsService.accept(
+      dto,
+      request.id == null ? null : String(request.id),
+    );
   }
 }

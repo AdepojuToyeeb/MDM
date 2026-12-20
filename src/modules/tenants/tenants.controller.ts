@@ -1,3 +1,5 @@
+import { CurrentAuth } from '../../common/decorators/auth.decorators.js';
+import type { AuthenticatedIdentity } from '../../common/types/auth.type.js';
 import {
   Body,
   Controller,
@@ -44,7 +46,7 @@ import { PaginatedTenantResponseDto } from './dto/paginated-tenant-response.dto.
 import { ListTenantsQueryDto } from './dto/get-tenants.dto.js';
 import { UpdateTenantDto } from './dto/update-tenant.dto.js';
 import { UpdateTenantStatusDto } from './dto/update-tenant-status.dto.js';
-import { PlatformOnly } from '../../common/decorators/route.decorator.js';
+import { SystemOnly } from '../../common/decorators/route.decorator.js';
 
 @ApiTags('Tenants')
 @ApiBearerAuth()
@@ -62,7 +64,7 @@ import { PlatformOnly } from '../../common/decorators/route.decorator.js';
 })
 @ApiInternalServerErrorResponse(internalErrorResponse)
 @ApiExtraModels(ErrorDetailDto)
-@PlatformOnly()
+@SystemOnly()
 export class TenantsController {
   constructor(private readonly tenantsService: TenantsService) {}
 
@@ -74,8 +76,11 @@ export class TenantsController {
   })
   @ApiBadRequestResponse(badRequestResponse)
   @ApiConflictResponse(tenantSlugConflictResponse)
-  async create(@Body() dto: CreateTenantDto): Promise<TenantResponseDto> {
-    const tenant = await this.tenantsService.create(dto);
+  async create(
+    @Body() dto: CreateTenantDto,
+    @CurrentAuth() identity: AuthenticatedIdentity,
+  ): Promise<TenantResponseDto> {
+    const tenant = await this.tenantsService.create(dto, identity);
     return toTenantResponse(tenant);
   }
 
@@ -135,8 +140,9 @@ export class TenantsController {
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateTenantDto,
+    @CurrentAuth() identity: AuthenticatedIdentity,
   ): Promise<TenantResponseDto> {
-    const tenant = await this.tenantsService.update(id, dto);
+    const tenant = await this.tenantsService.update(id, dto, identity);
 
     return toTenantResponse(tenant);
   }
@@ -157,8 +163,9 @@ export class TenantsController {
   async updateStatus(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateTenantStatusDto,
+    @CurrentAuth() identity: AuthenticatedIdentity,
   ): Promise<TenantResponseDto> {
-    const tenant = await this.tenantsService.updateStatus(id, dto);
+    const tenant = await this.tenantsService.updateStatus(id, dto, identity);
 
     return toTenantResponse(tenant);
   }
@@ -176,7 +183,10 @@ export class TenantsController {
   })
   @ApiBadRequestResponse(invalidUuidResponse)
   @ApiNotFoundResponse(tenantNotFoundResponse)
-  async remove(@Param('id', ParseUUIDPipe) id: string): Promise<void> {
-    await this.tenantsService.remove(id);
+  async remove(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentAuth() identity: AuthenticatedIdentity,
+  ): Promise<void> {
+    await this.tenantsService.remove(id, identity);
   }
 }

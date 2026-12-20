@@ -17,6 +17,13 @@ import { CreateIamSchema1797611929182 } from '../src/database/migrations/1797611
 import { CreateInvitations1797677586041 } from '../src/database/migrations/1797677586041-CreateInvitations.js';
 import { CreateAuthSessions1797698154551 } from '../src/database/migrations/1797698154551-CreateAuthSessions.js';
 
+import { PasswordResetToken } from '../src/entities/password-reset-token.entity.js';
+import { CreatePasswordResetTokens1797724929396 } from '../src/database/migrations/1797724929396-CreatePasswordResetTokens.js';
+import { RenameSystemRole1797724929397 } from '../src/database/migrations/1797724929397-RenameSystemRole.js';
+
+import { AuditLog } from '../src/entities/audit-log.entity.js';
+import { CreateAuditLogs1797729630856 } from '../src/database/migrations/1797729630856-CreateAuditLogs.js';
+
 export const isTestDatabase =
   process.env.DB_DATABASE?.endsWith('_test') === true;
 export const membershipMigrations = [
@@ -25,14 +32,19 @@ export const membershipMigrations = [
   CreateUsersAndTenantMemberships1797033109462,
 ];
 
+export const auditMigrations = [
+  ...membershipMigrations,
+  CreateIamSchema1797611929182,
+  CreateInvitations1797677586041,
+  CreateAuthSessions1797698154551,
+  CreatePasswordResetTokens1797724929396,
+  RenameSystemRole1797724929397,
+  CreateAuditLogs1797729630856,
+];
+
 // Each suite owns a fresh database because the migrations explicitly target public.
 export async function createIsolatedDatabase(
-  migrations: (new () => MigrationInterface)[] = [
-    ...membershipMigrations,
-    CreateIamSchema1797611929182,
-    CreateInvitations1797677586041,
-    CreateAuthSessions1797698154551,
-  ],
+  migrations: (new () => MigrationInterface)[] = auditMigrations,
 ) {
   if (!isTestDatabase)
     throw new Error('Set DB_DATABASE to a dedicated *_test database.');
@@ -49,7 +61,9 @@ export async function createIsolatedDatabase(
       Permission,
       RolePermission,
       AuthSession,
+      PasswordResetToken,
       Invitation,
+      AuditLog,
     ],
     migrations,
   });

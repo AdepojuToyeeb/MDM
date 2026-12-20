@@ -10,6 +10,7 @@ import {
   ParseUUIDPipe,
   HttpCode,
   HttpStatus,
+  Post,
 } from '@nestjs/common';
 
 import {
@@ -32,7 +33,6 @@ import {
   GlobalCapableRead,
   RequirePermissions,
 } from '../../common/decorators/permissions.decorator.js';
-import { PaginationQueryDto } from '../../common/dtos/pagination-query.dto.js';
 import type {
   ReadScope,
   TenantAccessContext,
@@ -48,6 +48,8 @@ import {
   ApiTenantSelection,
   ApiListResponse,
 } from '../../common/swagger/tenant-access.js';
+import { RestoreUserDto } from './dto/restore-user.dto.js';
+import { ListUsersDto } from './dto/list-users.dto.js';
 
 @ApiTags('Users')
 @ApiBearerAuth()
@@ -76,9 +78,14 @@ export class UsersController {
     context: ReadScope,
 
     @Query()
-    query: PaginationQueryDto,
+    query: ListUsersDto,
   ) {
-    return this.usersService.findAll(context, query.page, query.limit);
+    return this.usersService.findAll(
+      context,
+      query.page,
+      query.limit,
+      query.membershipState,
+    );
   }
 
   @ApiOkResponse({ type: UserResponseDto })
@@ -144,7 +151,7 @@ export class UsersController {
   @ApiNoContentResponse()
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
-    summary: 'Suspend or reactivate a tenant membership',
+    summary: 'Suspend or reactivate a user',
   })
   async updateStatus(
     @CurrentTenantContext()
@@ -175,5 +182,29 @@ export class UsersController {
     userId: string,
   ): Promise<void> {
     await this.usersService.remove(context, userId);
+  }
+
+  @Post(':id/restore')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @RequirePermissions(PermissionKey.USERS_RESTORE)
+  @ApiTenantSelection('scoped')
+  @ApiOperation({
+    summary:
+      'Restores a previously removed user to the organization and assigns a new role.',
+  })
+  @ApiNoContentResponse({
+    description: 'Membership restored successfully',
+  })
+  async restore(
+    @CurrentTenantContext()
+    context: TenantAccessContext,
+
+    @Param('id', ParseUUIDPipe)
+    id: string,
+
+    @Body()
+    dto: RestoreUserDto,
+  ): Promise<void> {
+    await this.usersService.restore(context, id, dto);
   }
 }

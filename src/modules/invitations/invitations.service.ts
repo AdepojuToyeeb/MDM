@@ -1,3 +1,9 @@
+import { AuditService } from '../audit-logs/audit.service.js';
+import {
+  AuditAction,
+  AuditActorType,
+  AuditResourceType,
+} from '../../constants/index.js';
 import {
   BadRequestException,
   ConflictException,
@@ -9,12 +15,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
 
-import {
-  DataSource,
-  MoreThan,
-  Not,
-  type EntityManager,
-} from 'typeorm';
+import { DataSource, MoreThan, Not, type EntityManager } from 'typeorm';
 
 import { Role } from '../../entities/role.entity.js';
 import { Tenant } from '../../entities/tenant.entity.js';
@@ -27,7 +28,7 @@ import {
   InvitationStatus,
   MembershipStatus,
   PermissionKey,
-  PlatformRole,
+  SystemRole,
   TenantStatus,
   UserStatus,
 } from '../../constants/index.js';
@@ -35,13 +36,9 @@ import {
 import { EmailService } from '../email/email.service.js';
 import { PasswordService } from '../auth/services/password.service.js';
 
-import type {
-  CreateInvitationDto,
-} from './dto/create-invitation.dto.js';
+import type { CreateInvitationDto } from './dto/create-invitation.dto.js';
 
-import type {
-  AcceptInvitationDto,
-} from './dto/accept-invitation.dto.js';
+import type { AcceptInvitationDto } from './dto/accept-invitation.dto.js';
 
 import type {
   TenantAccessContext,
@@ -58,26 +55,20 @@ import {
   hashInvitationToken,
 } from '../../common/utils/invitation.util.js';
 
-import {
-  isUniqueViolation,
-} from '../../database/utils/database-error.utils.js';
+import { isUniqueViolation } from '../../database/utils/database-error.utils.js';
 
-import {
-  lockActiveTenant,
-} from '../../database/utils/active-tenant.js';
+import { lockActiveTenant } from '../../database/utils/active-tenant.js';
 
 @Injectable()
 export class InvitationsService {
-  private readonly logger = new Logger(
-    InvitationsService.name,
-  );
+  private readonly logger = new Logger(InvitationsService.name);
 
-  private readonly invitationTtlMs =
-    24 * 60 * 60 * 1000;
+  private readonly invitationTtlMs = 24 * 60 * 60 * 1000;
 
   constructor(
     @InjectDataSource()
     private readonly dataSource: DataSource,
+    private readonly auditService: AuditService,
 
     private readonly emailService: EmailService,
     private readonly configService: ConfigService,
@@ -86,8 +77,7 @@ export class InvitationsService {
 
   private invalidInvitation(): BadRequestException {
     return new BadRequestException({
-      message:
-        'This invitation is invalid or no longer available',
+      message: 'This invitation is invalid or no longer available',
       code: 'INVITATION_UNAVAILABLE',
     });
   }
@@ -108,17 +98,15 @@ export class InvitationsService {
     manager: EntityManager,
     tenantId: string,
   ): Promise<void> {
-    const tenant = await manager
-      .getRepository(Tenant)
-      .findOne({
-        where: {
-          id: tenantId,
-          status: TenantStatus.ACTIVE,
-        },
-        lock: {
-          mode: 'pessimistic_write',
-        },
-      });
+    const tenant = await manager.getRepository(Tenant).findOne({
+      where: {
+        id: tenantId,
+        status: TenantStatus.ACTIVE,
+      },
+      lock: {
+        mode: 'pessimistic_write',
+      },
+    });
 
     if (!tenant) {
       throw new NotFoundException({
@@ -134,22 +122,19 @@ export class InvitationsService {
     email: string,
     excludeInvitationId?: string,
   ): Promise<void> {
-    const exists = await manager
-      .getRepository(Invitation)
-      .existsBy({
-        tenantId,
-        email,
-        status: InvitationStatus.PENDING,
-        expiresAt: MoreThan(new Date()),
-        ...(excludeInvitationId && {
-          id: Not(excludeInvitationId),
-        }),
-      });
+    const exists = await manager.getRepository(Invitation).existsBy({
+      tenantId,
+      email,
+      status: InvitationStatus.PENDING,
+      expiresAt: MoreThan(new Date()),
+      ...(excludeInvitationId && {
+        id: Not(excludeInvitationId),
+      }),
+    });
 
     if (exists) {
       throw new ConflictException({
-        message:
-          'A pending invitation already exists for this email',
+        message: 'A pending invitation already exists for this email',
         code: 'INVITATION_ALREADY_PENDING',
       });
     }
@@ -159,12 +144,10 @@ export class InvitationsService {
     manager: EntityManager,
     email: string,
   ): Promise<void> {
-    const user = await manager
-      .getRepository(User)
-      .findOne({
-        where: { email },
-        withDeleted: true,
-      });
+    const user = await manager.getRepository(User).findOne({
+      where: { email },
+      withDeleted: true,
+    });
 
     if (!user) {
       return;
@@ -173,28 +156,24 @@ export class InvitationsService {
     if (
       user.deletedAt ||
       user.status !== UserStatus.ACTIVE ||
-      user.platformRole !== PlatformRole.NONE
+      user.systemRole !== SystemRole.NONE
     ) {
       throw new ConflictException({
-        message:
-          'This recipient is not eligible for an invitation',
+        message: 'This recipient is not eligible for an invitation',
         code: 'RECIPIENT_NOT_ELIGIBLE',
       });
     }
 
-    const membership = await manager
-      .getRepository(TenantMembership)
-      .findOne({
-        where: {
-          userId: user.id,
-        },
-        withDeleted: true,
-      });
+    const membership = await manager.getRepository(TenantMembership).findOne({
+      where: {
+        userId: user.id,
+      },
+      withDeleted: true,
+    });
 
     if (membership) {
       throw new ConflictException({
-        message:
-          'This recipient is not eligible for an invitation',
+        message: 'This recipient is not eligible for an invitation',
         code: 'RECIPIENT_NOT_ELIGIBLE',
       });
     }
@@ -204,110 +183,89 @@ export class InvitationsService {
     manager: EntityManager,
     roleId: string,
   ): Promise<string[]> {
-    const assignments = await manager
-      .getRepository(RolePermission)
-      .find({
-        where: {
-          roleId,
-        },
-        relations: {
-          permission: true,
-        },
-      });
+    const assignments = await manager.getRepository(RolePermission).find({
+      where: {
+        roleId,
+      },
+      relations: {
+        permission: true,
+      },
+    });
 
-    return assignments.map(
-      (assignment) => assignment.permission!.key,
-    );
+    return assignments.map((assignment) => assignment.permission!.key);
   }
 
   private async validateInviter(
     manager: EntityManager,
     invitation: Invitation,
   ): Promise<void> {
-    const inviter = await manager
-      .getRepository(User)
-      .findOne({
-        where: {
-          id: invitation.invitedBy,
-          status: UserStatus.ACTIVE,
-        },
-        lock: {
-          mode: 'pessimistic_read',
-        },
-      });
+    const inviter = await manager.getRepository(User).findOne({
+      where: {
+        id: invitation.invitedBy,
+        status: UserStatus.ACTIVE,
+      },
+      lock: {
+        mode: 'pessimistic_read',
+      },
+    });
 
     if (!inviter) {
       throw this.invalidInvitation();
     }
 
-    if (
-      inviter.platformRole === PlatformRole.PLATFORM_ADMIN
-    ) {
+    if (inviter.systemRole === SystemRole.SYSTEM_ADMIN) {
       return;
     }
 
-    const membership = await manager
-      .getRepository(TenantMembership)
-      .findOne({
-        where: {
-          userId: inviter.id,
-          tenantId: invitation.tenantId,
-          status: MembershipStatus.ACTIVE,
-        },
-        lock: {
-          mode: 'pessimistic_read',
-        },
-      });
+    const membership = await manager.getRepository(TenantMembership).findOne({
+      where: {
+        userId: inviter.id,
+        tenantId: invitation.tenantId,
+        status: MembershipStatus.ACTIVE,
+      },
+      lock: {
+        mode: 'pessimistic_read',
+      },
+    });
 
     if (!membership) {
       throw this.invalidInvitation();
     }
 
-    const inviterRole = await manager
-      .getRepository(Role)
-      .findOne({
-        where: {
-          id: membership.roleId,
-          tenantId: invitation.tenantId,
-        },
-        lock: {
-          mode: 'pessimistic_read',
-        },
-      });
+    const inviterRole = await manager.getRepository(Role).findOne({
+      where: {
+        id: membership.roleId,
+        tenantId: invitation.tenantId,
+      },
+      lock: {
+        mode: 'pessimistic_read',
+      },
+    });
 
     if (!inviterRole) {
       throw this.invalidInvitation();
     }
 
-    const availablePermissions =
-      await this.getRolePermissionKeys(
-        manager,
-        inviterRole.id,
-      );
-
-    const requestedPermissions =
-      await this.getRolePermissionKeys(
-        manager,
-        invitation.roleId,
-      );
-
-    const registeredKeys = new Set<string>(
-      Object.values(PermissionKey),
+    const availablePermissions = await this.getRolePermissionKeys(
+      manager,
+      inviterRole.id,
     );
+
+    const requestedPermissions = await this.getRolePermissionKeys(
+      manager,
+      invitation.roleId,
+    );
+
+    const registeredKeys = new Set<string>(Object.values(PermissionKey));
 
     const effectivePermissions = new Set(
-      availablePermissions.filter(
-        (key) => registeredKeys.has(key),
-      ),
+      availablePermissions.filter((key) => registeredKeys.has(key)),
     );
 
-    const canInvite = effectivePermissions.has(
-      PermissionKey.USERS_CREATE,
-    );
+    const canInvite = effectivePermissions.has(PermissionKey.USERS_CREATE);
 
-    const canDelegate = requestedPermissions.every(
-      (permission) =>
-        effectivePermissions.has(permission),
+    const canDelegate = requestedPermissions.every((permission) =>
+      effectivePermissions.has(permission),
     );
 
     if (!canInvite || !canDelegate) {
@@ -315,9 +273,7 @@ export class InvitationsService {
     }
   }
 
-  private toInvitationResponse(
-    invitation: Invitation,
-  ) {
+  private toInvitationResponse(invitation: Invitation) {
     const isExpired =
       invitation.status === InvitationStatus.PENDING &&
       invitation.expiresAt.getTime() <= Date.now();
@@ -329,9 +285,7 @@ export class InvitationsService {
       email: invitation.email,
       invitedBy: invitation.invitedBy,
 
-      status: isExpired
-        ? InvitationStatus.EXPIRED
-        : invitation.status,
+      status: isExpired ? InvitationStatus.EXPIRED : invitation.status,
 
       expiresAt: invitation.expiresAt,
       acceptedAt: invitation.acceptedAt,
@@ -346,9 +300,7 @@ export class InvitationsService {
     try {
       const url = new URL(
         '/accept-invitation',
-        this.configService.getOrThrow<string>(
-          'APP_WEB_URL',
-        ),
+        this.configService.getOrThrow<string>('APP_WEB_URL'),
       );
 
       url.searchParams.set('token', token);
@@ -378,93 +330,76 @@ export class InvitationsService {
     }
   }
 
-  async create(
-    context: TenantAccessContext,
-    dto: CreateInvitationDto,
-  ) {
-    assertPermission(
-      context,
-      PermissionKey.USERS_CREATE,
-    );
+  async create(context: TenantAccessContext, dto: CreateInvitationDto) {
+    assertPermission(context, PermissionKey.USERS_CREATE);
 
     const email = dto.email.trim().toLowerCase();
 
     const token = generateInvitationToken();
     const tokenHash = hashInvitationToken(token);
 
-    const invitation =
-      await this.dataSource.transaction(
-        async (manager) => {
-          await this.lockTenantForInvitation(
-            manager,
-            context.tenantId,
-          );
+    const invitation = await this.dataSource.transaction(async (manager) => {
+      await this.lockTenantForInvitation(manager, context.tenantId);
 
-          const role = await manager
-            .getRepository(Role)
-            .findOne({
-              where: {
-                id: dto.roleId,
-                tenantId: context.tenantId,
-              },
-              lock: {
-                mode: 'pessimistic_read',
-              },
-            });
-
-          if (!role) {
-            throw new NotFoundException({
-              message: 'Role not found',
-              code: 'ROLE_NOT_FOUND',
-            });
-          }
-
-          const permissions =
-            await this.getRolePermissionKeys(
-              manager,
-              role.id,
-            );
-
-          assertDelegation(context, permissions);
-
-          await this.assertNoPendingInvitation(
-            manager,
-            context.tenantId,
-            email,
-          );
-
-          await this.assertRecipientEligible(
-            manager,
-            email,
-          );
-
-          const repository =
-            manager.getRepository(Invitation);
-
-          const record = repository.create({
-            tenantId: context.tenantId,
-            roleId: role.id,
-            email,
-            tokenHash,
-            invitedBy: context.userId,
-
-            expiresAt: new Date(
-              Date.now() + this.invitationTtlMs,
-            ),
-
-            acceptedAt: null,
-            status: InvitationStatus.PENDING,
-          });
-
-          return repository.save(record);
+      const role = await manager.getRepository(Role).findOne({
+        where: {
+          id: dto.roleId,
+          tenantId: context.tenantId,
         },
-      );
+        lock: {
+          mode: 'pessimistic_read',
+        },
+      });
 
-    const emailAccepted =
-      await this.sendInvitationEmail(
-        invitation,
-        token,
-      );
+      if (!role) {
+        throw new NotFoundException({
+          message: 'Role not found',
+          code: 'ROLE_NOT_FOUND',
+        });
+      }
+
+      const permissions = await this.getRolePermissionKeys(manager, role.id);
+
+      assertDelegation(context, permissions);
+
+      await this.assertNoPendingInvitation(manager, context.tenantId, email);
+
+      await this.assertRecipientEligible(manager, email);
+
+      const repository = manager.getRepository(Invitation);
+
+      const record = repository.create({
+        tenantId: context.tenantId,
+        roleId: role.id,
+        email,
+        tokenHash,
+        invitedBy: context.userId,
+
+        expiresAt: new Date(Date.now() + this.invitationTtlMs),
+
+        acceptedAt: null,
+        status: InvitationStatus.PENDING,
+      });
+
+      const saved = await repository.save(record);
+      await this.auditService.record(manager, {
+        tenantId: context.tenantId,
+        actorId: context.userId,
+        actorType: AuditActorType.USER,
+        action: AuditAction.INVITATION_CREATED,
+        resourceType: AuditResourceType.INVITATION,
+        resourceId: saved.id,
+        requestId: context.requestId,
+        metadata: {
+          invitationId: saved.id,
+          roleId: saved.roleId,
+          expiresAt: saved.expiresAt.toISOString(),
+        },
+      });
+      return saved;
+    });
+
+    const emailAccepted = await this.sendInvitationEmail(invitation, token);
 
     return {
       ...this.toInvitationResponse(invitation),
@@ -472,49 +407,30 @@ export class InvitationsService {
     };
   }
 
-  async findAll(
-    context: ReadScope,
-    page = 1,
-    limit = 20,
-  ) {
-    assertPermission(
-      context,
-      PermissionKey.USERS_READ,
-    );
+  async findAll(context: ReadScope, page = 1, limit = 20) {
+    assertPermission(context, PermissionKey.USERS_READ);
 
     const query = this.dataSource
       .getRepository(Invitation)
       .createQueryBuilder('invitation')
-      .innerJoinAndSelect(
-        'invitation.tenant',
-        'tenant',
-      )
+      .innerJoinAndSelect('invitation.tenant', 'tenant')
       .where('tenant.deletedAt IS NULL');
 
     if (context.kind !== 'global') {
-      query.andWhere(
-        'invitation.tenantId = :tenantId',
-        {
-          tenantId: context.tenantId,
-        },
-      );
+      query.andWhere('invitation.tenantId = :tenantId', {
+        tenantId: context.tenantId,
+      });
     }
 
     const [invitations, total] = await query
-      .orderBy(
-        'invitation.createdAt',
-        'DESC',
-      )
-      .addOrderBy(
-        'invitation.id',
-        'ASC',
-      )
+      .orderBy('invitation.createdAt', 'DESC')
+      .addOrderBy('invitation.id', 'ASC')
       .skip((page - 1) * limit)
       .take(limit)
       .getManyAndCount();
 
     return {
-      items: invitations.map((invitation) => ({
+      data: invitations.map((invitation) => ({
         ...this.toInvitationResponse(invitation),
 
         tenant: {
@@ -529,14 +445,8 @@ export class InvitationsService {
     };
   }
 
-  async findOne(
-    context: TenantAccessContext,
-    id: string,
-  ) {
-    assertPermission(
-      context,
-      PermissionKey.USERS_READ,
-    );
+  async findOne(context: TenantAccessContext, id: string) {
+    assertPermission(context, PermissionKey.USERS_READ);
 
     const invitation = await this.dataSource
       .getRepository(Invitation)
@@ -555,122 +465,103 @@ export class InvitationsService {
     return this.toInvitationResponse(invitation);
   }
 
-  async resend(
-    context: TenantAccessContext,
-    id: string,
-  ) {
-    assertPermission(
-      context,
-      PermissionKey.USERS_CREATE,
-    );
+  async resend(context: TenantAccessContext, id: string) {
+    assertPermission(context, PermissionKey.USERS_CREATE);
 
     const token = generateInvitationToken();
     const tokenHash = hashInvitationToken(token);
 
-    const invitation =
-      await this.dataSource.transaction(
-        async (manager) => {
-          await this.lockTenantForInvitation(
-            manager,
-            context.tenantId,
-          );
+    const invitation = await this.dataSource.transaction(async (manager) => {
+      await this.lockTenantForInvitation(manager, context.tenantId);
 
-          const repository =
-            manager.getRepository(Invitation);
+      const repository = manager.getRepository(Invitation);
 
-          const existingInvitation =
-            await repository.findOne({
-              where: {
-                id,
-                tenantId: context.tenantId,
-              },
-              lock: {
-                mode: 'pessimistic_write',
-              },
-            });
-
-          if (!existingInvitation) {
-            throw new NotFoundException({
-              message: 'Invitation not found',
-              code: 'INVITATION_NOT_FOUND',
-            });
-          }
-
-          if (
-            existingInvitation.status !==
-              InvitationStatus.PENDING &&
-            existingInvitation.status !==
-              InvitationStatus.EXPIRED
-          ) {
-            throw new ConflictException({
-              message:
-                'This invitation cannot be resent',
-              code: 'INVITATION_NOT_RESENDABLE',
-            });
-          }
-
-          const role = await manager
-            .getRepository(Role)
-            .findOne({
-              where: {
-                id: existingInvitation.roleId,
-                tenantId: context.tenantId,
-              },
-              lock: {
-                mode: 'pessimistic_read',
-              },
-            });
-
-          if (!role) {
-            throw new NotFoundException({
-              message: 'Role not found',
-              code: 'ROLE_NOT_FOUND',
-            });
-          }
-
-          const permissions =
-            await this.getRolePermissionKeys(
-              manager,
-              role.id,
-            );
-
-          assertDelegation(context, permissions);
-
-          await this.assertRecipientEligible(
-            manager,
-            existingInvitation.email,
-          );
-
-          await this.assertNoPendingInvitation(
-            manager,
-            context.tenantId,
-            existingInvitation.email,
-            existingInvitation.id,
-          );
-
-          existingInvitation.tokenHash = tokenHash;
-
-          existingInvitation.expiresAt = new Date(
-            Date.now() + this.invitationTtlMs,
-          );
-
-          existingInvitation.status =
-            InvitationStatus.PENDING;
-
-          existingInvitation.invitedBy =
-            context.userId;
-
-          return repository.save(
-            existingInvitation,
-          );
+      const existingInvitation = await repository.findOne({
+        where: {
+          id,
+          tenantId: context.tenantId,
         },
+        lock: {
+          mode: 'pessimistic_write',
+        },
+      });
+
+      if (!existingInvitation) {
+        throw new NotFoundException({
+          message: 'Invitation not found',
+          code: 'INVITATION_NOT_FOUND',
+        });
+      }
+
+      if (
+        existingInvitation.status !== InvitationStatus.PENDING &&
+        existingInvitation.status !== InvitationStatus.EXPIRED
+      ) {
+        throw new ConflictException({
+          message: 'This invitation cannot be resent',
+          code: 'INVITATION_NOT_RESENDABLE',
+        });
+      }
+
+      const role = await manager.getRepository(Role).findOne({
+        where: {
+          id: existingInvitation.roleId,
+          tenantId: context.tenantId,
+        },
+        lock: {
+          mode: 'pessimistic_read',
+        },
+      });
+
+      if (!role) {
+        throw new NotFoundException({
+          message: 'Role not found',
+          code: 'ROLE_NOT_FOUND',
+        });
+      }
+
+      const permissions = await this.getRolePermissionKeys(manager, role.id);
+
+      assertDelegation(context, permissions);
+
+      await this.assertRecipientEligible(manager, existingInvitation.email);
+
+      await this.assertNoPendingInvitation(
+        manager,
+        context.tenantId,
+        existingInvitation.email,
+        existingInvitation.id,
       );
 
-    const emailAccepted =
-      await this.sendInvitationEmail(
-        invitation,
-        token,
+      existingInvitation.tokenHash = tokenHash;
+
+      existingInvitation.expiresAt = new Date(
+        Date.now() + this.invitationTtlMs,
       );
+
+      existingInvitation.status = InvitationStatus.PENDING;
+
+      existingInvitation.invitedBy = context.userId;
+
+      const saved = await repository.save(existingInvitation);
+      await this.auditService.record(manager, {
+        tenantId: context.tenantId,
+        actorId: context.userId,
+        actorType: AuditActorType.USER,
+        action: AuditAction.INVITATION_RESENT,
+        resourceType: AuditResourceType.INVITATION,
+        resourceId: saved.id,
+        requestId: context.requestId,
+        metadata: {
+          invitationId: saved.id,
+          roleId: saved.roleId,
+          expiresAt: saved.expiresAt.toISOString(),
+        },
+      });
+      return saved;
+    });
+
+    const emailAccepted = await this.sendInvitationEmail(invitation, token);
 
     return {
       ...this.toInvitationResponse(invitation),
@@ -678,99 +569,86 @@ export class InvitationsService {
     };
   }
 
-  async revoke(
-    context: TenantAccessContext,
-    id: string,
-  ): Promise<void> {
-    assertPermission(
-      context,
-      PermissionKey.USERS_CREATE,
-    );
+  async revoke(context: TenantAccessContext, id: string): Promise<void> {
+    assertPermission(context, PermissionKey.USERS_CREATE);
 
-    await this.dataSource.transaction(
-      async (manager) => {
-        await lockActiveTenant(
-          manager,
-          context.tenantId,
-        );
+    await this.dataSource.transaction(async (manager) => {
+      await lockActiveTenant(manager, context.tenantId);
 
-        const repository =
-          manager.getRepository(Invitation);
+      const repository = manager.getRepository(Invitation);
 
-        const invitation = await repository.findOne({
-          where: {
-            id,
-            tenantId: context.tenantId,
-          },
-          lock: {
-            mode: 'pessimistic_write',
-          },
+      const invitation = await repository.findOne({
+        where: {
+          id,
+          tenantId: context.tenantId,
+        },
+        lock: {
+          mode: 'pessimistic_write',
+        },
+      });
+
+      if (!invitation) {
+        throw new NotFoundException({
+          message: 'Invitation not found',
+          code: 'INVITATION_NOT_FOUND',
         });
+      }
 
-        if (!invitation) {
-          throw new NotFoundException({
-            message: 'Invitation not found',
-            code: 'INVITATION_NOT_FOUND',
-          });
-        }
+      if (invitation.status === InvitationStatus.REVOKED) {
+        return;
+      }
 
-        if (
-          invitation.status === InvitationStatus.REVOKED
-        ) {
-          return;
-        }
+      if (invitation.status !== InvitationStatus.PENDING) {
+        throw new ConflictException({
+          message: 'This invitation cannot be revoked',
+          code: 'INVITATION_NOT_REVOCABLE',
+        });
+      }
 
-        if (
-          invitation.status !== InvitationStatus.PENDING
-        ) {
-          throw new ConflictException({
-            message:
-              'This invitation cannot be revoked',
-            code: 'INVITATION_NOT_REVOCABLE',
-          });
-        }
+      // Include deleted roles so an outstanding
+      // invitation can still be revoked.
+      const role = await manager.getRepository(Role).findOne({
+        where: {
+          id: invitation.roleId,
+          tenantId: context.tenantId,
+        },
+        withDeleted: true,
+        lock: {
+          mode: 'pessimistic_read',
+        },
+      });
 
-        // Include deleted roles so an outstanding
-        // invitation can still be revoked.
-        const role = await manager
-          .getRepository(Role)
-          .findOne({
-            where: {
-              id: invitation.roleId,
-              tenantId: context.tenantId,
-            },
-            withDeleted: true,
-            lock: {
-              mode: 'pessimistic_read',
-            },
-          });
+      if (!role) {
+        throw this.invalidInvitation();
+      }
 
-        if (!role) {
-          throw this.invalidInvitation();
-        }
+      const permissions = await this.getRolePermissionKeys(manager, role.id);
 
-        const permissions =
-          await this.getRolePermissionKeys(
-            manager,
-            role.id,
-          );
+      assertDelegation(context, permissions);
 
-        assertDelegation(context, permissions);
-
-        await repository.update(
-          {
-            id: invitation.id,
-            tenantId: context.tenantId,
-          },
-          {
-            status: InvitationStatus.REVOKED,
-          },
-        );
-      },
-    );
+      await repository.update(
+        {
+          id: invitation.id,
+          tenantId: context.tenantId,
+        },
+        {
+          status: InvitationStatus.REVOKED,
+        },
+      );
+      await this.auditService.record(manager, {
+        tenantId: context.tenantId,
+        actorId: context.userId,
+        actorType: AuditActorType.USER,
+        action: AuditAction.INVITATION_REVOKED,
+        resourceType: AuditResourceType.INVITATION,
+        resourceId: invitation.id,
+        requestId: context.requestId,
+        metadata: { invitationId: invitation.id, roleId: invitation.roleId },
+      });
+    });
   }
 
-  async accept(dto: AcceptInvitationDto) {
+  async accept(dto: AcceptInvitationDto, requestId: string | null = null) {
     const tokenHash = hashInvitationToken(dto.token);
 
     const invitation = await this.dataSource
@@ -797,16 +675,15 @@ export class InvitationsService {
       if (
         existingUser.deletedAt ||
         existingUser.status !== UserStatus.ACTIVE ||
-        existingUser.platformRole !== PlatformRole.NONE
+        existingUser.systemRole !== SystemRole.NONE
       ) {
         throw this.invalidInvitation();
       }
 
-      const passwordMatches =
-        await this.passwordService.verify(
-          dto.password,
-          existingUser.passwordHash,
-        );
+      const passwordMatches = await this.passwordService.verify(
+        dto.password,
+        existingUser.passwordHash,
+      );
 
       if (!passwordMatches) {
         throw this.invalidInvitation();
@@ -814,91 +691,75 @@ export class InvitationsService {
     } else {
       if (!dto.firstName || !dto.lastName) {
         throw new BadRequestException({
-          message:
-            'First name and last name are required for new accounts',
+          message: 'First name and last name are required for new accounts',
           code: 'INVITATION_PROFILE_REQUIRED',
         });
       }
 
       if (Array.from(dto.password).length < 12) {
         throw new BadRequestException({
-          message:
-            'Password must contain at least 12 characters',
+          message: 'Password must contain at least 12 characters',
           code: 'PASSWORD_TOO_SHORT',
         });
       }
 
-      newPasswordHash =
-        await this.passwordService.hash(dto.password);
+      newPasswordHash = await this.passwordService.hash(dto.password);
     }
 
     try {
       return await this.dataSource.transaction(
         'READ COMMITTED',
         async (manager) => {
-          const invitationRepository =
-            manager.getRepository(Invitation);
+          const invitationRepository = manager.getRepository(Invitation);
 
-          const userRepository =
-            manager.getRepository(User);
+          const userRepository = manager.getRepository(User);
 
-          const membershipRepository =
-            manager.getRepository(TenantMembership);
+          const membershipRepository = manager.getRepository(TenantMembership);
 
           // Lock tenant first, consistently with
           // invitation creation, resend and revocation.
-          const tenant = await manager
-            .getRepository(Tenant)
-            .findOne({
-              where: {
-                id: invitation.tenantId,
-                status: TenantStatus.ACTIVE,
-              },
-              lock: {
-                mode: 'pessimistic_read',
-              },
-            });
+          const tenant = await manager.getRepository(Tenant).findOne({
+            where: {
+              id: invitation.tenantId,
+              status: TenantStatus.ACTIVE,
+            },
+            lock: {
+              mode: 'pessimistic_read',
+            },
+          });
 
           if (!tenant) {
             throw this.invalidInvitation();
           }
 
-          const lockedInvitation =
-            await invitationRepository.findOne({
-              where: {
-                id: invitation.id,
-                tenantId: tenant.id,
-                tokenHash,
-              },
-              lock: {
-                mode: 'pessimistic_write',
-              },
-            });
+          const lockedInvitation = await invitationRepository.findOne({
+            where: {
+              id: invitation.id,
+              tenantId: tenant.id,
+              tokenHash,
+            },
+            lock: {
+              mode: 'pessimistic_write',
+            },
+          });
 
-          this.assertPendingInvitation(
-            lockedInvitation,
-          );
+          this.assertPendingInvitation(lockedInvitation);
 
-          const role = await manager
-            .getRepository(Role)
-            .findOne({
-              where: {
-                id: lockedInvitation.roleId,
-                tenantId: lockedInvitation.tenantId,
-              },
-              lock: {
-                mode: 'pessimistic_read',
-              },
-            });
+          const role = await manager.getRepository(Role).findOne({
+            where: {
+              id: lockedInvitation.roleId,
+              tenantId: lockedInvitation.tenantId,
+            },
+            lock: {
+              mode: 'pessimistic_read',
+            },
+          });
 
           if (!role) {
             throw this.invalidInvitation();
           }
 
-          await this.validateInviter(
-            manager,
-            lockedInvitation,
-          );
+          await this.validateInviter(manager, lockedInvitation);
 
           let savedUser: User;
 
@@ -922,20 +783,18 @@ export class InvitationsService {
               !currentUser ||
               currentUser.deletedAt ||
               currentUser.status !== UserStatus.ACTIVE ||
-              currentUser.platformRole !== PlatformRole.NONE ||
-              currentUser.passwordHash !==
-                existingUser.passwordHash
+              currentUser.systemRole !== SystemRole.NONE ||
+              currentUser.passwordHash !== existingUser.passwordHash
             ) {
               throw this.invalidInvitation();
             }
 
-            const existingMembership =
-              await membershipRepository.findOne({
-                where: {
-                  userId: currentUser.id,
-                },
-                withDeleted: true,
-              });
+            const existingMembership = await membershipRepository.findOne({
+              where: {
+                userId: currentUser.id,
+              },
+              withDeleted: true,
+            });
 
             if (existingMembership) {
               throw this.invalidInvitation();
@@ -944,11 +803,7 @@ export class InvitationsService {
             // Preserve the existing account.
             savedUser = currentUser;
           } else {
-            if (
-              !dto.firstName ||
-              !dto.lastName ||
-              !newPasswordHash
-            ) {
+            if (!dto.firstName || !dto.lastName || !newPasswordHash) {
               throw this.invalidInvitation();
             }
 
@@ -957,7 +812,7 @@ export class InvitationsService {
               lastName: dto.lastName,
               email: lockedInvitation.email,
               passwordHash: newPasswordHash,
-              platformRole: PlatformRole.NONE,
+              systemRole: SystemRole.NONE,
               status: UserStatus.ACTIVE,
             });
 
@@ -966,16 +821,16 @@ export class InvitationsService {
 
           // Recheck expiry after all required locks
           // and account validations.
-          this.assertPendingInvitation(
-            lockedInvitation,
-          );
+          this.assertPendingInvitation(lockedInvitation);
 
-          await membershipRepository.insert({
-            userId: savedUser.id,
-            tenantId: lockedInvitation.tenantId,
-            roleId: lockedInvitation.roleId,
-            status: MembershipStatus.ACTIVE,
-          });
+          const membership = await membershipRepository.save(
+            membershipRepository.create({
+              userId: savedUser.id,
+              tenantId: lockedInvitation.tenantId,
+              roleId: lockedInvitation.roleId,
+              status: MembershipStatus.ACTIVE,
+            }),
+          );
 
           await invitationRepository.update(
             {
@@ -988,6 +843,22 @@ export class InvitationsService {
             },
           );
 
+          await this.auditService.record(manager, {
+            tenantId: lockedInvitation.tenantId,
+            actorId: savedUser.id,
+            actorType: AuditActorType.USER,
+            action: AuditAction.INVITATION_ACCEPTED,
+            resourceType: AuditResourceType.INVITATION,
+            resourceId: lockedInvitation.id,
+            requestId,
+            metadata: {
+              invitationId: lockedInvitation.id,
+              roleId: lockedInvitation.roleId,
+              membershipId: membership.id,
+              userId: savedUser.id,
+              accountCreated: !existingUser,
+            },
+          });
           return {
             id: savedUser.id,
             firstName: savedUser.firstName,
@@ -1000,18 +871,11 @@ export class InvitationsService {
       );
     } catch (error: unknown) {
       if (
-        isUniqueViolation(
-          error,
-          'uq_users_email',
-        ) ||
-        isUniqueViolation(
-          error,
-          'REL_7427b391abdef33b40124c1582',
-        )
+        isUniqueViolation(error, 'uq_users_email') ||
+        isUniqueViolation(error, 'REL_7427b391abdef33b40124c1582')
       ) {
         throw new ConflictException({
-          message:
-            'This invitation is no longer available',
+          message: 'This invitation is no longer available',
           code: 'INVITATION_UNAVAILABLE',
         });
       }

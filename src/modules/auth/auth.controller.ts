@@ -33,7 +33,14 @@ import {
   Public,
 } from '../../common/decorators/route.decorator.js';
 import { CurrentAuth } from '../../common/decorators/auth.decorators.js';
-import type { AuthenticatedIdentity } from '../../common/types/auth.type.js';
+import type {
+  AuthenticatedIdentity,
+  AuthenticatedRequest,
+} from '../../common/types/auth.type.js';
+import { PasswordManagementService } from './services/password-management.service.js';
+import { ChangePasswordDto } from './dto/change-password.dto.js';
+import { ForgotPasswordDto } from './dto/forgot-password.dto.js';
+import { ResetPasswordDto } from './dto/reset-password.dto.js';
 
 @ApiTags('Authentication')
 @ApiHeader({
@@ -52,6 +59,7 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly configService: ConfigService,
+    private readonly passwordManagementService: PasswordManagementService,
   ) {}
 
   private refreshCookieOptions(): CookieOptions {
@@ -130,7 +138,7 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
   async refresh(
-    @Req() request: Request,
+    @Req() request: AuthenticatedRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
     this.assertTrustedOrigin(request);
@@ -164,7 +172,7 @@ export class AuthController {
     @CurrentAuth() identity: AuthenticatedIdentity,
     @Res({ passthrough: true }) response: Response,
   ): Promise<void> {
-    await this.authService.logout(identity.userId, identity.sessionId);
+    await this.authService.logout(identity);
 
     response.clearCookie(
       REFRESH_TOKEN_COOKIE_NAME,
@@ -180,7 +188,75 @@ export class AuthController {
     @CurrentAuth() identity: AuthenticatedIdentity,
     @Res({ passthrough: true }) response: Response,
   ): Promise<void> {
-    await this.authService.logoutAll(identity.userId);
+    await this.authService.logoutAll(identity);
+
+    response.clearCookie(
+      REFRESH_TOKEN_COOKIE_NAME,
+      this.refreshCookieOptions(),
+    );
+  }
+
+  @Post('change-password')
+  @Authenticated()
+  @ApiBearerAuth()
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({
+    summary: 'Change the current user password',
+  })
+  async changePassword(
+    @CurrentAuth()
+    identity: AuthenticatedIdentity,
+
+    @Body()
+    dto: ChangePasswordDto,
+
+    @Res({ passthrough: true })
+    response: Response,
+  ): Promise<void> {
+    await this.passwordManagementService.changePassword(identity, dto);
+
+    response.clearCookie(
+      REFRESH_TOKEN_COOKIE_NAME,
+      this.refreshCookieOptions(),
+    );
+  }
+
+  @Post('forgot-password')
+  @Public()
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({
+    summary: 'Request a password reset',
+  })
+  async forgotPassword(@Body() dto: ForgotPasswordDto) {
+    await this.passwordManagementService.forgotPassword(dto);
+
+    return {
+      message:
+        'If an eligible account exists, password reset instructions will be sent.',
+    };
+  }
+
+  @Post('reset-password')
+  @Public()
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({
+    summary: 'Reset a password using a reset token',
+  })
+  async resetPassword(
+    @Req() request: AuthenticatedRequest,
+    @Body()
+    dto: ResetPasswordDto,
+
+    @Res({ passthrough: true })
+    response: Response,
+  ): Promise<void> {
+    await this.passwordManagementService.resetPassword(
+      dto,
+      request.id == null ? null : String(request.id),
+    );
 
     response.clearCookie(
       REFRESH_TOKEN_COOKIE_NAME,

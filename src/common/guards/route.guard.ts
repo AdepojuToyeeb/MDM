@@ -17,7 +17,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { isUUID } from 'class-validator';
 
-import { PlatformRole } from '../../constants/platform-role.enum.js';
+import { SystemRole } from '../../constants/index.js';
 import { TenantStatus } from '../../constants/index.js';
 import { Tenant } from '../../entities/tenant.entity.js';
 
@@ -85,8 +85,8 @@ export class RouteAccessGuard implements CanActivate {
       case RouteAccess.AUTHENTICATED:
         return true;
 
-      case RouteAccess.PLATFORM_ONLY:
-        return this.assertPlatformAccess(identity);
+      case RouteAccess.SYSTEM_ONLY:
+        return this.assertSystemAccess(identity);
 
       case RouteAccess.PERMISSIONS:
       case RouteAccess.GLOBAL_CAPABLE_READ:
@@ -119,7 +119,7 @@ export class RouteAccessGuard implements CanActivate {
         }
 
         if (
-          identity.platformRole !== PlatformRole.PLATFORM_ADMIN &&
+          identity.systemRole !== SystemRole.SYSTEM_ADMIN &&
           !requiredPermissions.every((permission) =>
             identity.permissions.includes(permission),
           )
@@ -141,11 +141,11 @@ export class RouteAccessGuard implements CanActivate {
     }
   }
 
-  private assertPlatformAccess(identity: AuthenticatedIdentity): boolean {
-    if (identity.platformRole !== PlatformRole.PLATFORM_ADMIN) {
+  private assertSystemAccess(identity: AuthenticatedIdentity): boolean {
+    if (identity.systemRole !== SystemRole.SYSTEM_ADMIN) {
       throw new ForbiddenException({
-        message: 'Platform administrator access required',
-        code: 'PLATFORM_ACCESS_REQUIRED',
+        message: 'System administrator access required',
+        code: 'SYSTEM_ACCESS_REQUIRED',
       });
     }
 
@@ -156,15 +156,15 @@ export class RouteAccessGuard implements CanActivate {
     request: AuthenticatedRequest,
     identity: AuthenticatedIdentity,
   ): Promise<ReadScope> {
-    const { platformRole, permissions } = identity;
+    const { systemRole, permissions } = identity;
     if (
-      platformRole === PlatformRole.PLATFORM_ADMIN &&
+      systemRole === SystemRole.SYSTEM_ADMIN &&
       request.headers['x-tenant-id'] === undefined
     ) {
-      return { kind: 'global', platformRole, permissions };
+      return { kind: 'global', systemRole, permissions };
     }
     const tenantId = await this.resolveTenantContext(request, identity, true);
-    return { kind: 'tenant', tenantId, platformRole, permissions };
+    return { kind: 'tenant', tenantId, systemRole, permissions };
   }
 
   private async resolveTenantContext(
@@ -186,7 +186,7 @@ export class RouteAccessGuard implements CanActivate {
 
     const requestedTenantId = header?.toLowerCase();
 
-    if (identity.platformRole === PlatformRole.PLATFORM_ADMIN) {
+    if (identity.systemRole === SystemRole.SYSTEM_ADMIN) {
       if (!requestedTenantId) {
         throw new BadRequestException({
           message: 'Tenant ID is required',

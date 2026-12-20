@@ -1,3 +1,4 @@
+import { AuditModule } from '../audit-logs/audit.module.js';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
@@ -13,26 +14,23 @@ import { AuthController } from './auth.controller.js';
 import { AuthSession } from '../../entities/auth-session.entity.js';
 import { JwtAuthGuard } from '../../common/guards/auth.guard.js';
 import { RouteAccessGuard } from '../../common/guards/route.guard.js';
-
-
+import { EmailModule } from '../email/email.module.js';
+import { PasswordManagementService } from './services/password-management.service.js';
 
 @Module({
   imports: [
+    AuditModule,
     ConfigModule,
     PasswordModule,
+    EmailModule,
     TypeOrmModule.forFeature([AuthSession]),
 
     JwtModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
 
-      useFactory: (
-        config: ConfigService,
-      ): JwtModuleOptions => ({
-        secret: Buffer.from(
-          config.getOrThrow<string>('JWT_SECRET'),
-          'hex',
-        ),
+      useFactory: (config: ConfigService): JwtModuleOptions => ({
+        secret: Buffer.from(config.getOrThrow<string>('JWT_SECRET'), 'hex'),
 
         signOptions: {
           algorithm: 'HS256',
@@ -52,6 +50,7 @@ import { RouteAccessGuard } from '../../common/guards/route.guard.js';
   controllers: [AuthController],
   providers: [
     AuthService,
+    PasswordManagementService,
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RouteAccessGuard },
   ],

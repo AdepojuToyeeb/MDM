@@ -1,3 +1,10 @@
+import type { AuthenticatedIdentity } from '../../common/types/auth.type.js';
+import { AuditService } from '../audit-logs/audit.service.js';
+import {
+  AuditAction,
+  AuditActorType,
+  AuditResourceType,
+} from '../../constants/index.js';
 import {
   Injectable,
   UnauthorizedException,
@@ -19,7 +26,7 @@ import {
   UserStatus,
   TenantStatus,
   MembershipStatus,
-  PlatformRole,
+  SystemRole,
 } from '../../constants/index.js';
 
 import { PasswordService } from './services/password.service.js';
@@ -37,6 +44,7 @@ export class AuthService implements OnModuleInit {
   constructor(
     @InjectDataSource()
     private readonly dataSource: DataSource,
+    private readonly auditService: AuditService,
     private readonly passwordService: PasswordService,
     private readonly jwtService: JwtService,
   ) {}
@@ -58,7 +66,7 @@ export class AuthService implements OnModuleInit {
     manager: EntityManager,
     user: User,
   ): Promise<boolean> {
-    if (user.platformRole === PlatformRole.PLATFORM_ADMIN) {
+    if (user.systemRole === SystemRole.SYSTEM_ADMIN) {
       return true;
     }
 
@@ -261,28 +269,50 @@ export class AuthService implements OnModuleInit {
     });
   }
 
-  async logout(userId: string, sessionId: string): Promise<void> {
-    await this.dataSource.getRepository(AuthSession).update(
-      {
-        id: sessionId,
-        userId,
-        revokedAt: IsNull(),
-      },
-      {
-        revokedAt: new Date(),
-      },
-    );
+  async logout(identity: AuthenticatedIdentity): Promise<void> {
+    await this.dataSource.transaction(async (manager) => {
+      const result = await manager
+        .getRepository(AuthSession)
+        .update(
+          {
+            id: identity.sessionId,
+            userId: identity.userId,
+            revokedAt: IsNull(),
+          },
+          { revokedAt: new Date() },
+        );
+      if (!result.affected) return;
+      await this.auditService.record(manager, {
+        tenantId: identity.tenantId,
+        actorId: identity.userId,
+        actorType: AuditActorType.USER,
+        action: AuditAction.SESSION_REVOKED,
+        resourceType: AuditResourceType.AUTH_SESSION,
+        resourceId: identity.sessionId,
+        requestId: identity.requestId,
+      });
+    });
   }
 
-  async logoutAll(userId: string): Promise<void> {
-    await this.dataSource.getRepository(AuthSession).update(
-      {
-        userId,
-        revokedAt: IsNull(),
-      },
-      {
-        revokedAt: new Date(),
-      },
-    );
+  async logoutAll(identity: AuthenticatedIdentity): Promise<void> {
+    await this.dataSource.transaction(async (manager) => {
+      const result = await manager
+        .getRepository(AuthSession)
+        .update(
+          { userId: identity.userId, revokedAt: IsNull() },
+          { revokedAt: new Date() },
+        );
+      if (!result.affected) return;
+      await this.auditService.record(manager, {
+        tenantId: identity.tenantId,
+        actorId: identity.userId,
+        actorType: AuditActorType.USER,
+        action: AuditAction.ALL_SESSIONS_REVOKED,
+        resourceType: AuditResourceType.ACCOUNT,
+        resourceId: identity.userId,
+        requestId: identity.requestId,
+        metadata: { revokedSessionCount: result.affected },
+      });
+    });
   }
 }

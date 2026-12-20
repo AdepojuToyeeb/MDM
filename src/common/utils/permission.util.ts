@@ -1,6 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 
-import { PlatformRole } from '../../constants/platform-role.enum.js';
+import { SystemRole } from '../../constants/index.js';
 
 import type { AuthenticatedIdentity } from '../types/auth.type.js';
 
@@ -8,7 +8,7 @@ export function assertCanDelegatePermissions(
   identity: AuthenticatedIdentity,
   permissionKeys: readonly string[],
 ): void {
-  if (identity.platformRole === PlatformRole.PLATFORM_ADMIN) {
+  if (identity.systemRole === SystemRole.SYSTEM_ADMIN) {
     return;
   }
 

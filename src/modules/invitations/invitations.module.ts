@@ -1,3 +1,4 @@
+import { AuditModule } from '../audit-logs/audit.module.js';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -12,6 +13,7 @@ import { InvitationsController } from './invitations.controller.js';
 
 @Module({
   imports: [
+    AuditModule,
     ConfigModule,
     EmailModule,
     PasswordModule,

@@ -1,3 +1,4 @@
+import { AuditService } from '../audit-logs/audit.service.js';
 import { Test, TestingModule } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import { RolesService } from './roles.service.js';
@@ -7,7 +8,11 @@ describe('RolesService', () => {
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
-      providers: [RolesService, { provide: DataSource, useValue: {} }],
+      providers: [
+        AuditService,
+        RolesService,
+        { provide: DataSource, useValue: {} },
+      ],
     }).compile();
 
     service = module.get<RolesService>(RolesService);

@@ -14,7 +14,7 @@ import {
   TenantStatus,
 } from '../../constants/index.js';
 import { PermissionKey } from '../../constants/permission-key.enum.js';
-import { PlatformRole } from '../../constants/platform-role.enum.js';
+import { SystemRole } from '../../constants/index.js';
 import { AuthSession } from '../../entities/auth-session.entity.js';
 import {
   RouteAccess,
@@ -137,11 +137,12 @@ export class JwtAuthGuard implements CanActivate {
       throw this.unauthorized();
     }
 
-    if (user.platformRole === PlatformRole.PLATFORM_ADMIN) {
+    if (user.systemRole === SystemRole.SYSTEM_ADMIN) {
       request.auth = {
         userId: user.id,
         sessionId: session.id,
-        platformRole: user.platformRole,
+        requestId: request.id == null ? null : String(request.id),
+        systemRole: user.systemRole,
         tenantId: null,
         permissions: [],
       };
@@ -167,7 +168,8 @@ export class JwtAuthGuard implements CanActivate {
     request.auth = {
       userId: user.id,
       sessionId: session.id,
-      platformRole: user.platformRole,
+      requestId: request.id == null ? null : String(request.id),
+      systemRole: user.systemRole,
       tenantId: membership.tenantId,
       permissions,
     };

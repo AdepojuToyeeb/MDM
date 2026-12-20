@@ -1,6 +1,6 @@
 import { Check, Column, Entity, OneToMany, OneToOne, Unique } from 'typeorm';
 import type { Relation } from 'typeorm';
-import { PlatformRole, UserStatus } from '../constants/index.js';
+import { SystemRole, UserStatus } from '../constants/index.js';
 import { BaseModel } from './base.entity.js';
 import { TenantMembership } from './tenant-membership.entity.js';
 import { AuthSession } from './auth-session.entity.js';
@@ -39,12 +39,12 @@ export class User extends BaseModel {
   membership?: Relation<TenantMembership> | null;
 
   @Column({
-    name: 'platform_role',
+    name: 'system_role',
     type: 'enum',
-    enum: PlatformRole,
-    default: PlatformRole.NONE,
+    enum: SystemRole,
+    default: SystemRole.NONE,
   })
-  platformRole!: PlatformRole;
+  systemRole!: SystemRole;
 
   @OneToMany(() => AuthSession, (session) => session.user)
   sessions?: Relation<AuthSession[]>;

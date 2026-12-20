@@ -1,14 +1,14 @@
 import { ForbiddenException } from '@nestjs/common';
 
-import { PermissionKey, PlatformRole } from '../../constants/index.js';
+import { PermissionKey, SystemRole } from '../../constants/index.js';
 import type { TenantAccessContext } from '../types/tenants.type.js';
 
 
 export function assertPermission(
-  context: Pick<TenantAccessContext, 'permissions' | 'platformRole'>,
+  context: Pick<TenantAccessContext, 'permissions' | 'systemRole'>,
   permission: PermissionKey,
 ): void {
-  if (context.platformRole === PlatformRole.PLATFORM_ADMIN) {
+  if (context.systemRole === SystemRole.SYSTEM_ADMIN) {
     return;
   }
 
@@ -24,7 +24,7 @@ export function assertDelegation(
   context: TenantAccessContext,
   permissions: readonly string[],
 ): void {
-  if (context.platformRole === PlatformRole.PLATFORM_ADMIN) {
+  if (context.systemRole === SystemRole.SYSTEM_ADMIN) {
     return;
   }
 

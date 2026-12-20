@@ -60,6 +60,26 @@ describe.skipIf(!isTestDatabase)('AppController (e2e)', () => {
     expect(response.body.info.title).toBe('MDM Engine API');
     expect(response.body.paths['/api'].get).toBeDefined();
     const paths = response.body.paths;
+    expect(paths['/api/accounts'].get.security).toContainEqual({ bearer: [] });
+    expect(paths['/api/accounts'].get.parameters).toContainEqual(
+      expect.objectContaining({
+        name: 'systemRole',
+        schema: expect.objectContaining({ enum: ['NONE', 'SYSTEM_ADMIN'] }),
+      }),
+    );
+    for (const [path, method] of [
+      ['/api/accounts', 'get'],
+      ['/api/accounts/{id}', 'get'],
+      ['/api/accounts/{id}/status', 'patch'],
+      ['/api/accounts/{id}', 'delete'],
+    ])
+      expect(paths[path][method]).toBeDefined();
+    expect(paths['/api/platform/accounts']).toBeUndefined();
+    expect(
+      response.body.components.schemas.AccountResponseDto.properties.systemRole
+        .enum,
+    ).toEqual(['NONE', 'SYSTEM_ADMIN']);
+
     for (const [path, model] of [
       ['users', 'ListedUserDto'],
       ['roles', 'ListedRoleDto'],
@@ -74,9 +94,9 @@ describe.skipIf(!isTestDatabase)('AppController (e2e)', () => {
         }),
       );
       const schema = list.responses['200'].content['application/json'].schema;
-      expect(schema.properties.items.items.$ref).toBe(
-        '#/components/schemas/' + model,
-      );
+      expect(
+        schema.properties[path === 'users' ? 'items' : 'data'].items.$ref,
+      ).toBe('#/components/schemas/' + model);
       expect(response.body.components.schemas[model].required).toContain(
         'tenant',
       );
@@ -84,7 +104,7 @@ describe.skipIf(!isTestDatabase)('AppController (e2e)', () => {
         expect.objectContaining({
           name: 'X-Tenant-ID',
           description: expect.stringContaining(
-            'Required for platform administrators',
+            'Required for system administrators',
           ),
         }),
       );
