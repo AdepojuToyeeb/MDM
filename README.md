@@ -141,16 +141,80 @@ These endpoints require system administrator access, bearer authentication,
 and `X-API-Version: 1`. Account suspension and removal revoke credentials.
 The existing self-protection and last active system administrator checks apply.
 
-The Users API represents tenant memberships together with their user identities
-and roles. It excludes system administrators and users without a non-deleted
-membership. Ordinary users remain scoped to their verified tenant membership
-and permissions. Explicitly global-capable listings let system administrators
-omit `X-Tenant-ID` to read across tenants, including suspended tenants.
-Tenant-scoped detail reads and mutations continue requiring a validated
-active tenant selection for system administrators. Permission delegation rules
-continue to apply.
+### Memberships and access
 
-The reversible `RenameSystemRole1797724929397` migration renames the users role
-column, PostgreSQL enum type, and administrator enum value in place.
-Apply it before running the renamed application against an existing database.
-Rollback restores the previous schema and role value for the previous application.
+`GET /api/users` lists ordinary tenant users. System administrators and
+identities without a membership are excluded. The `membershipState` query
+accepts `CURRENT` (default, including suspended memberships), `REMOVED`
+(soft-deleted memberships) or `ALL` (both). Check `removedAt` separately
+from membership status. Removing a membership leaves the global account.
+
+Use `POST /api/users/:id/restore` with a `roleId` to reactivate a removed
+membership. This requires an eligible account, an active tenant, a role in
+that tenant and authority to delegate its permissions. Tenant callers need
+`users:restore`. Success returns 204. Restoration does not recreate sessions.
+
+Tenant callers are scoped to their verified tenant and permissions. System
+administrators can omit `X-Tenant-ID` on global-capable reads (users, roles,
+invitations and audit lists, plus audit detail) to include suspended tenants.
+For tenant-scoped mutations and ordinary tenant resource details they must
+select an active tenant. Send a bearer token and `X-API-Version: 1`.
+
+### Collections and audit history
+
+The tenants, users, accounts, roles, invitations and audit-logs collections
+use one-based `page` and `limit` (default 20, maximum 100). A typical empty
+result looks like this.
+
+```json
+{ "data": [], "total": 0, "page": 1, "limit": 20 }
+```
+
+`total` counts all matching rows in scope before pagination. Clients should
+read tenant pagination fields at the top level and compute page count with
+`Math.ceil(total / limit)`. Audit consumers must switch from `items` to `data`.
+
+Use `GET /api/audit-logs` and `GET /api/audit-logs/:id`. Tenant callers need
+`audit-logs:read`. An absent or out-of-scope event returns 404. Filter by
+`actorId`, `actorType`, `action`, `resourceType`, `resourceId`, `requestId`,
+`from` or `to`. See `/docs` for request formats and `/swagger/json` for OpenAPI.
+
+New passwords require 12–128 characters for administrators, new invitees,
+changes and resets. Login, existing invitees and current-password checks
+accept 1–128 characters so existing credentials can still be verified.
+
+### Database setup and upgrades
+
+Check the target environment and `npm run migration:show` before deploying.
+On a fresh database run `npm run migration:run`, then `npm run permissions:sync`
+before serving traffic. Repeat synchronization after registry changes. It
+upserts permission definitions and reports obsolete keys with a nonzero exit
+for manual review. It does not delete keys or assign grants to roles.
+Apply `RenameSystemRole1797724929397` before starting the application with
+the renamed system administrator enum and column.
+
+**Legacy upgrade gate.** If `CreateIamSchema1797611929182` is pending and
+the legacy table exists, check `SELECT count(*) FROM tenant_memberships`.
+Every row counts, including soft-deleted rows. Proceed only at zero.
+The migration drops the role enum column and immediately adds a required
+UUID without a backfill. PostgreSQL 17 rejected a one-row rehearsal with
+SQLSTATE 23502. No documented intent to restrict upgrades was found.
+A later migration cannot run past this failure.
+
+For a populated legacy table, stop and obtain approval for a separate
+upgrade path before this step. Do not clear rows or blindly mark it applied.
+
+1. Rehearse on a restored backup. Inventory tenant and role counts and agree
+   on grants for each legacy TENANT_ADMIN, OPERATOR and VIEWER role.
+2. Plan a maintenance window, pause writes and take a recoverable backup.
+   The approved alternative must create the equivalent IAM schema while
+   retaining the enum. Seed roles and permissions, map each tenant and enum
+   pair to its own role UUID and backfill a nullable shadow column.
+3. Verify row counts, membership states, grants, zero missing or ambiguous
+   mappings and tenant ownership. Enforce non-null and composite references.
+4. Cut over columns, verify schema and migration history against a fresh
+   installation, then run remaining migrations and synchronize permissions.
+   Smoke-test access before reopening writes. Retain the mapping and backup
+   for rollback because custom grants cannot be inferred from the legacy enum.
+
+See the [production readiness backlog](docs/engineering/production-readiness.md).
