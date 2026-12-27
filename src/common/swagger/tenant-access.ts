@@ -12,14 +12,23 @@ import {
 import {
   badRequestResponse,
   forbiddenResponse,
+  errrorResponse,
   tenantNotFoundResponse,
   unauthorizedResponse,
 } from './response.js';
 
-export const ApiAccessErrors = () =>
+export const ApiAccessErrors = (systemOnly = false) =>
   applyDecorators(
     ApiUnauthorizedResponse(unauthorizedResponse),
-    ApiForbiddenResponse(forbiddenResponse),
+    ApiForbiddenResponse(
+      systemOnly
+        ? errrorResponse({
+            status: 403,
+            detail: 'System administrator access required',
+            code: 'SYSTEM_ACCESS_REQUIRED',
+          })
+        : forbiddenResponse,
+    ),
   );
 
 export const ApiTenantSelection = (mode: 'list' | 'scoped') =>
@@ -46,18 +55,15 @@ export const ApiTenantSelection = (mode: 'list' | 'scoped') =>
     }),
   );
 
-export const ApiListResponse = (
-  item: Type,
-  field: 'items' | 'data' = 'items',
-) =>
+export const ApiListResponse = (item: Type) =>
   applyDecorators(
     ApiExtraModels(item),
     ApiOkResponse({
       schema: {
         type: 'object',
-        required: [field, 'total', 'page', 'limit'],
+        required: ['data', 'total', 'page', 'limit'],
         properties: {
-          [field]: { type: 'array', items: { $ref: getSchemaPath(item) } },
+          data: { type: 'array', items: { $ref: getSchemaPath(item) } },
           total: { type: 'integer' },
           page: { type: 'integer' },
           limit: { type: 'integer' },

@@ -83,7 +83,7 @@ export class RolesController {
 
   @Get()
   @ApiTenantSelection('list')
-  @ApiListResponse(ListedRoleDto, 'data')
+  @ApiListResponse(ListedRoleDto)
   @GlobalCapableRead(PermissionKey.ROLES_READ)
   @ApiOperation({
     summary: 'List tenant roles',

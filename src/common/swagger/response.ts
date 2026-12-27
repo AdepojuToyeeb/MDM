@@ -8,7 +8,7 @@ interface errrorResponseOptions {
   status: HttpStatus;
   detail: string;
   description?: string;
-  code?: ErrorCode;
+  code?: string;
   errors?: string[];
 }
 
@@ -52,12 +52,14 @@ export const internalErrorResponse = errrorResponse({
 
 export const unauthorizedResponse = errrorResponse({
   status: HttpStatus.UNAUTHORIZED,
-  detail: 'Unauthorized',
+  detail: 'Authentication required or session invalid',
+  code: 'UNAUTHENTICATED',
 });
 
 export const forbiddenResponse = errrorResponse({
   status: HttpStatus.FORBIDDEN,
-  detail: 'Forbidden resource',
+  detail: 'Insufficient permissions',
+  code: 'INSUFFICIENT_PERMISSIONS',
 });
 
 export const invalidUuidResponse = errrorResponse({

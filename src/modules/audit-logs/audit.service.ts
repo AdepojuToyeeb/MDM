@@ -101,7 +101,7 @@ export class AuditService {
       .skip((page - 1) * limit)
       .take(limit)
       .getManyAndCount();
-    return { items: await this.enrich(scope, records), total, page, limit };
+    return { data: await this.enrich(scope, records), total, page, limit };
   }
 
   async findOne(scope: ReadScope, id: string): Promise<AuditLogResponseDto> {

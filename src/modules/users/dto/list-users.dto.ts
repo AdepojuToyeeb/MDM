@@ -7,7 +7,7 @@ import { PaginationQueryDto } from '../../../common/dtos/pagination-query.dto.js
 export class ListUsersDto extends PaginationQueryDto {
   @ApiPropertyOptional({
     enum: MembershipState,
-    default: MembershipState.ALL,
+    default: MembershipState.CURRENT,
     description: 'Filter users by membership lifecycle',
   })
   @IsOptional()

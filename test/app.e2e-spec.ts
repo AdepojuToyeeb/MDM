@@ -95,7 +95,7 @@ describe.skipIf(!isTestDatabase)('AppController (e2e)', () => {
       );
       const schema = list.responses['200'].content['application/json'].schema;
       expect(
-        schema.properties[path === 'users' ? 'items' : 'data'].items.$ref,
+        schema.properties.data.items.$ref,
       ).toBe('#/components/schemas/' + model);
       expect(response.body.components.schemas[model].required).toContain(
         'tenant',

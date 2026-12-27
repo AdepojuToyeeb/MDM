@@ -6,6 +6,8 @@ export class ChangePasswordDto {
   @ApiProperty({
     writeOnly: true,
     format: 'password',
+    minLength: 1,
+    maxLength: 128,
   })
   @IsString()
   @Length(1, 128)

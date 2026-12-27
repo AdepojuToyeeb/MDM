@@ -42,7 +42,8 @@ import {
   tenantNotFoundResponse,
   tenantSlugConflictResponse,
 } from '../../common/swagger/response.js';
-import { PaginatedTenantResponseDto } from './dto/paginated-tenant-response.dto.js';
+import type { PaginatedResponse } from '../../common/types/paginated-response.type.js';
+import { ApiAccessErrors, ApiListResponse } from '../../common/swagger/tenant-access.js';
 import { ListTenantsQueryDto } from './dto/get-tenants.dto.js';
 import { UpdateTenantDto } from './dto/update-tenant.dto.js';
 import { UpdateTenantStatusDto } from './dto/update-tenant-status.dto.js';
@@ -64,6 +65,7 @@ import { SystemOnly } from '../../common/decorators/route.decorator.js';
 })
 @ApiInternalServerErrorResponse(internalErrorResponse)
 @ApiExtraModels(ErrorDetailDto)
+@ApiAccessErrors(true)
 @SystemOnly()
 export class TenantsController {
   constructor(private readonly tenantsService: TenantsService) {}
@@ -107,19 +109,16 @@ export class TenantsController {
 
   @Get()
   @ApiOperation({ summary: 'Retrieve paginated tenants' })
-  @ApiOkResponse({
-    description: 'Tenants successfully retrieved',
-    type: PaginatedTenantResponseDto,
-  })
+  @ApiListResponse(TenantResponseDto)
   @ApiBadRequestResponse(badRequestResponse)
   async findAll(
     @Query() query: ListTenantsQueryDto,
-  ): Promise<PaginatedTenantResponseDto> {
+  ): Promise<PaginatedResponse<TenantResponseDto>> {
     const result = await this.tenantsService.findAll(query);
 
     return {
+      ...result,
       data: result.data.map(toTenantResponse),
-      meta: result.meta,
     };
   }
 

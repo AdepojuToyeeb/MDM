@@ -15,6 +15,7 @@ import {
 
 import {
   ApiTags,
+  ApiConflictResponse,
   ApiBearerAuth,
   ApiHeader,
   ApiOperation,
@@ -185,6 +186,7 @@ export class UsersController {
   }
 
   @Post(':id/restore')
+  @ApiConflictResponse({ description: 'Membership is current, account is ineligible or tenant is inactive' })
   @HttpCode(HttpStatus.NO_CONTENT)
   @RequirePermissions(PermissionKey.USERS_RESTORE)
   @ApiTenantSelection('scoped')

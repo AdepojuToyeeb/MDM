@@ -16,6 +16,8 @@ export class LoginDto {
 
   @ApiProperty({
     format: 'password',
+    minLength: 1,
+    maxLength: 128,
     writeOnly: true,
   })
   @IsString()

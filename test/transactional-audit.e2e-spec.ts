@@ -4,11 +4,11 @@ import {
   VersioningType,
   type INestApplication,
 } from '@nestjs/common';
+import { setupSwagger } from '../src/swagger.js';
 import { Test } from '@nestjs/testing';
 import type { App } from 'supertest/types.js';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
-import { AppModule } from '../src/app.module.js';
 import {
   AuditAction as Action,
   AuditActorType,
@@ -138,14 +138,19 @@ describe.skipIf(!isTestDatabase)('transactional IAM audit', () => {
 
   beforeAll(async () => {
     database = await createIsolatedDatabase();
-    db = database.source;
+    // Use the fixture only for migrations. Nest must discover its own entities.
+    const databaseName = database.source.options.database;
+    if (typeof databaseName !== 'string' || !databaseName.endsWith('_test')) {
+      throw new Error('Expected an isolated PostgreSQL database');
+    }
+    vi.stubEnv('DB_DATABASE', databaseName);
+    const { AppModule } = await import('../src/app.module.js');
     const module = await Test.createTestingModule({ imports: [AppModule] })
-      .overrideProvider(DataSource)
-      .useValue(db)
       .overrideProvider(EmailService)
       .useValue({ send: sendEmail })
       .compile();
     app = module.createNestApplication();
+    setupSwagger(app);
     app.setGlobalPrefix('api');
     app.enableVersioning({
       type: VersioningType.HEADER,
@@ -160,6 +165,8 @@ describe.skipIf(!isTestDatabase)('transactional IAM audit', () => {
       }),
     );
     await app.init();
+    db = app.get(DataSource);
+    expect(db.options.database).toBe(databaseName);
     hash = await app.get(PasswordService).hash(password);
     roles = app.get(RolesService);
     users = app.get(UsersService);
@@ -181,14 +188,12 @@ describe.skipIf(!isTestDatabase)('transactional IAM audit', () => {
       .getRepository(Role)
       .save({ name: 'Audit role', tenantId: tenant.id });
     const permissions = await db.getRepository(Permission).find();
-    await db
-      .getRepository(RolePermission)
-      .insert(
-        permissions.map((permission) => ({
-          roleId: role.id,
-          permissionId: permission.id,
-        })),
-      );
+    await db.getRepository(RolePermission).insert(
+      permissions.map((permission) => ({
+        roleId: role.id,
+        permissionId: permission.id,
+      })),
+    );
     administrator = await account('Administrator', SystemRole.SYSTEM_ADMIN);
     actor = await account('Actor');
     target = await account('Target');
@@ -208,8 +213,121 @@ describe.skipIf(!isTestDatabase)('transactional IAM audit', () => {
     identity = { ...context, sessionId: randomUUID() };
   });
   afterAll(async () => {
+    vi.unstubAllEnvs();
     await app?.close();
     await database?.close();
+  });
+
+  it('matches the migrated schema using application metadata', async () => {
+    expect((await db.driver.createSchemaBuilder().log()).upQueries).toEqual([]);
+  });
+
+  it('preserves self-management errors for equivalent UUIDs', async () => {
+    const admin = {
+      ...identity,
+      userId: administrator.id.toUpperCase(),
+      systemRole: SystemRole.SYSTEM_ADMIN,
+      tenantId: null,
+    };
+    await expect(accounts.remove(admin, administrator.id)).rejects.toMatchObject({
+      response: { code: 'SELF_REMOVAL_NOT_ALLOWED' },
+    });
+    const id = actor.id.toUpperCase();
+    await expect(
+      users.updateRole(context, id, { roleId: role.id }),
+    ).rejects.toMatchObject({
+      response: { code: 'SELF_ROLE_CHANGE_NOT_ALLOWED' },
+    });
+    await expect(
+      users.updateStatus(context, id, { status: MembershipStatus.SUSPENDED }),
+    ).rejects.toMatchObject({
+      response: { code: 'SELF_SUSPENSION_NOT_ALLOWED' },
+    });
+    await expect(
+      users.remove({ ...context, userId: id }, actor.id),
+    ).rejects.toMatchObject({ response: { code: 'SELF_REMOVAL_NOT_ALLOWED' } });
+  });
+
+  it('issues a reset link and enforces the 12-character boundary before consuming it', async () => {
+    const post = (action: string) =>
+      request(app.getHttpServer())
+        .post('/api/auth/' + action)
+        .set('X-API-Version', '1');
+    await post('forgot-password').send({ email: target.email }).expect(200);
+    const message = sendEmail.mock.calls[0][0] as { text: string };
+    const token = new URL(
+      message.text.split('\n').find((line) => line.startsWith('http'))!,
+    ).searchParams.get('token');
+    await post('reset-password')
+      .send({ token, newPassword: 'a'.repeat(11) })
+      .expect(400);
+    await post('reset-password')
+      .send({ token, newPassword: 'a'.repeat(12) })
+      .expect(204);
+    await post('login')
+      .send({ email: target.email, password: 'a'.repeat(12) })
+      .expect(200);
+  });
+
+  it('matches generated list schemas and authentication errors over HTTP', async () => {
+    await invitations.create(context, {
+      email: randomUUID() + '@example.com',
+      roleId: role.id,
+    });
+    const { accessToken } = await auth.login({
+      email: administrator.email,
+      password,
+    });
+    const client = request(app.getHttpServer());
+    const { body: spec } = await client.get('/swagger/json').expect(200);
+    await client
+      .get('/api/tenants')
+      .query({ search: tenant.slug, page: 2, limit: 1 })
+      .set('X-API-Version', '1')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .expect(200, { data: [], total: 1, page: 2, limit: 1 });
+    const path = '/api/accounts';
+    const denied = await client.get(path).set('X-API-Version', '1').expect(401);
+    expect(denied.body).toMatchObject(
+      spec.paths[path].get.responses[401].content['application/problem+json']
+        .example,
+    );
+    for (const collection of [
+      'tenants',
+      'users',
+      'accounts',
+      'roles',
+      'invitations',
+      'audit-logs',
+    ]) {
+      const url = '/api/' + collection;
+      const { body } = await client
+        .get(url)
+        .set('X-API-Version', '1')
+        .set('Authorization', 'Bearer ' + accessToken)
+        .expect(200);
+      const schema =
+        spec.paths[url].get.responses[200].content['application/json'].schema;
+      expect(body, url).toMatchObject({
+        data: expect.any(Array),
+        total: expect.any(Number),
+        page: 1,
+        limit: 20,
+      });
+      expect(new Set(Object.keys(body))).toEqual(new Set(schema.required));
+      const model =
+        spec.components.schemas[
+          schema.properties.data.items.$ref.split('/').pop()
+        ];
+      expect(body.data.length, url).toBeGreaterThan(0);
+      expect(Object.keys(body.data[0]).sort(), url).toEqual(
+        Object.keys(model.properties).sort(),
+      );
+      for (const [key, value] of Object.entries(body.data[0])) {
+        if (value === null)
+          expect(model.properties[key].nullable, url + '.' + key).toBe(true);
+      }
+    }
   });
 
   it('audits each role operation once with original values and ignores no-op updates', async () => {

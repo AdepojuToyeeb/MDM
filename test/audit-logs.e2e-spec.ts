@@ -260,7 +260,7 @@ describe.skipIf(!isTestDatabase)('read-only Audit Logs API', () => {
     const global = await get().query({ limit: 100 }).expect(200);
     expect(global.body.total).toBe(records.length);
     expect(
-      global.body.items.some((row: AuditLog) => row.tenantId === null),
+      global.body.data.some((row: AuditLog) => row.tenantId === null),
     ).toBe(true);
     for (const [token, header] of [
       [adminToken, tenantA.id],
@@ -274,7 +274,7 @@ describe.skipIf(!isTestDatabase)('read-only Audit Logs API', () => {
         records.filter((row) => row.tenantId === tenantA.id).length,
       );
       expect(
-        body.items.every((row: AuditLog) => row.tenantId === tenantA.id),
+        body.data.every((row: AuditLog) => row.tenantId === tenantA.id),
       ).toBe(true);
     }
     await get('', readerToken, tenantB.id).expect(403);
@@ -322,7 +322,7 @@ describe.skipIf(!isTestDatabase)('read-only Audit Logs API', () => {
     expect(body.total).toBe(
       records.filter((row) => row[field] === filter).length,
     );
-    expect(body.items.every((row: AuditLog) => row[field] === filter)).toBe(
+    expect(body.data.every((row: AuditLog) => row[field] === filter)).toBe(
       true,
     );
   });
@@ -338,7 +338,7 @@ describe.skipIf(!isTestDatabase)('read-only Audit Logs API', () => {
         row.createdAt.getTime() >= baseTime + 1000 &&
         row.createdAt.getTime() < baseTime + 5000,
     );
-    expect(body.items.map((row: AuditLog) => row.id).sort()).toEqual(
+    expect(body.data.map((row: AuditLog) => row.id).sort()).toEqual(
       expected.map((row) => row.id).sort(),
     );
     const lowerOnly = await get().query({ from, limit: 100 }).expect(200);
@@ -367,7 +367,7 @@ describe.skipIf(!isTestDatabase)('read-only Audit Logs API', () => {
         to: '2026-12-01T00:00:00.000002Z',
       })
       .expect(200);
-    expect(micros.body.items).toEqual([]);
+    expect(micros.body.data).toEqual([]);
   });
   it.each([
     { actorId: 'bad' },
@@ -395,7 +395,7 @@ describe.skipIf(!isTestDatabase)('read-only Audit Logs API', () => {
     const { body } = await get()
       .query({ requestId: "' OR 1=1 --" })
       .expect(200);
-    expect(body).toMatchObject({ items: [], total: 0 });
+    expect(body).toMatchObject({ data: [], total: 0 });
   });
 
   it('orders pages deterministically by timestamp and descending ID with complete totals', async () => {
@@ -408,12 +408,12 @@ describe.skipIf(!isTestDatabase)('read-only Audit Logs API', () => {
     for (let page = 1; page <= Math.ceil(records.length / 4); page++) {
       const { body } = await get().query({ page, limit: 4 }).expect(200);
       expect(body).toMatchObject({ total: records.length, page, limit: 4 });
-      ids.push(...body.items.map((row: AuditLog) => row.id));
+      ids.push(...body.data.map((row: AuditLog) => row.id));
     }
     expect(ids).toEqual(sorted.map((row) => row.id));
     const empty = await get().query({ page: 100 }).expect(200);
     expect(empty.body).toMatchObject({
-      items: [],
+      data: [],
       total: records.length,
       page: 100,
       limit: 20,

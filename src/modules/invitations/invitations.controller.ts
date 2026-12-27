@@ -15,6 +15,11 @@ import {
 
 import {
   ApiTags,
+  ApiCreatedResponse,
+  ApiNoContentResponse,
+  ApiOkResponse,
+  ApiConflictResponse,
+  ApiBadRequestResponse,
   ApiBearerAuth,
   ApiHeader,
   ApiOperation,
@@ -42,7 +47,17 @@ import {
   CurrentTenantContext,
 } from '../../common/decorators/tenant-id.decorator.js';
 import { PaginationQueryDto } from '../../common/dtos/pagination-query.dto.js';
-import { ApiTenantSelection } from '../../common/swagger/tenant-access.js';
+import {
+  InvitationResponseDto,
+  ListedInvitationDto,
+  SentInvitationDto,
+  AcceptedInvitationDto,
+} from './dto/invitation-response.dto.js';
+import {
+  ApiAccessErrors,
+  ApiListResponse,
+  ApiTenantSelection,
+} from '../../common/swagger/tenant-access.js';
 
 @ApiHeader({
   name: 'X-API-Version',
@@ -58,12 +73,13 @@ export class InvitationsController {
   constructor(private readonly invitationsService: InvitationsService) {}
 
   @Post()
-  @ApiBearerAuth()
-  @ApiHeader({
-    name: 'X-Tenant-ID',
-    required: false,
-    description: 'Required for system administrators',
+  @ApiCreatedResponse({ type: SentInvitationDto })
+  @ApiConflictResponse({
+    description: 'Pending invitation or ineligible recipient',
   })
+  @ApiBearerAuth()
+  @ApiAccessErrors()
+  @ApiTenantSelection('scoped')
   @RequirePermissions(PermissionKey.USERS_CREATE)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
@@ -80,7 +96,9 @@ export class InvitationsController {
   }
 
   @Get()
+  @ApiListResponse(ListedInvitationDto)
   @ApiBearerAuth()
+  @ApiAccessErrors()
   @ApiTenantSelection('list')
   @GlobalCapableRead(PermissionKey.USERS_READ)
   @ApiOperation({
@@ -97,11 +115,10 @@ export class InvitationsController {
   }
 
   @Get(':id')
+  @ApiOkResponse({ type: InvitationResponseDto })
   @ApiBearerAuth()
-  @ApiHeader({
-    name: 'X-Tenant-ID',
-    required: false,
-  })
+  @ApiAccessErrors()
+  @ApiTenantSelection('scoped')
   @RequirePermissions(PermissionKey.USERS_READ)
   @ApiOperation({
     summary: 'Retrieve an invitation',
@@ -117,11 +134,11 @@ export class InvitationsController {
   }
 
   @Post(':id/resend')
+  @ApiOkResponse({ type: SentInvitationDto })
+  @ApiConflictResponse()
   @ApiBearerAuth()
-  @ApiHeader({
-    name: 'X-Tenant-ID',
-    required: false,
-  })
+  @ApiAccessErrors()
+  @ApiTenantSelection('scoped')
   @RequirePermissions(PermissionKey.USERS_CREATE)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -138,11 +155,11 @@ export class InvitationsController {
   }
 
   @Post(':id/revoke')
+  @ApiNoContentResponse()
+  @ApiConflictResponse()
   @ApiBearerAuth()
-  @ApiHeader({
-    name: 'X-Tenant-ID',
-    required: false,
-  })
+  @ApiAccessErrors()
+  @ApiTenantSelection('scoped')
   @RequirePermissions(PermissionKey.USERS_CREATE)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
@@ -159,6 +176,9 @@ export class InvitationsController {
   }
 
   @Post('accept')
+  @ApiOkResponse({ type: AcceptedInvitationDto })
+  @ApiBadRequestResponse()
+  @ApiConflictResponse()
   @Public()
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')

@@ -15,6 +15,10 @@ import { ConfigService } from '@nestjs/config';
 
 import {
   ApiOperation,
+  ApiBadRequestResponse,
+  ApiForbiddenResponse,
+  ApiCookieAuth,
+  ApiNoContentResponse,
   ApiOkResponse,
   ApiUnauthorizedResponse,
   ApiTags,
@@ -24,6 +28,12 @@ import {
 
 import type { Request, Response, CookieOptions } from 'express';
 
+import {
+  badRequestResponse,
+  errrorResponse,
+  unauthorizedResponse,
+} from '../../common/swagger/response.js';
+import { IdentityResponseDto } from './dto/identity-response.dto.js';
 import { AuthService } from './auth.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import { LoginResponseDto } from './dto/login-response.dto.js';
@@ -101,9 +111,14 @@ export class AuthController {
   @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Authenticate a user' })
   @ApiOkResponse({ type: LoginResponseDto })
-  @ApiUnauthorizedResponse({
-    description: 'Invalid credentials',
-  })
+  @ApiBadRequestResponse(badRequestResponse)
+  @ApiUnauthorizedResponse(
+    errrorResponse({
+      status: 401,
+      detail: 'Invalid email or password',
+      code: 'INVALID_CREDENTIALS',
+    }),
+  )
   async login(
     @Body() dto: LoginDto,
     @Res({ passthrough: true }) response: Response,
@@ -127,7 +142,9 @@ export class AuthController {
 
   @Authenticated()
   @ApiBearerAuth()
+  @ApiUnauthorizedResponse(unauthorizedResponse)
   @Get('me')
+  @ApiOkResponse({ type: IdentityResponseDto })
   @ApiOperation({ summary: 'Get authenticated user' })
   getMe(@CurrentAuth() identity: AuthenticatedIdentity) {
     return identity;
@@ -135,6 +152,27 @@ export class AuthController {
 
   @Public()
   @Post('refresh')
+  @ApiCookieAuth(REFRESH_TOKEN_COOKIE_NAME)
+  @ApiHeader({
+    name: 'Origin',
+    required: true,
+    description: 'Configured web origin',
+  })
+  @ApiOkResponse({ type: LoginResponseDto })
+  @ApiUnauthorizedResponse(
+    errrorResponse({
+      status: 401,
+      detail: 'Invalid or expired session',
+      code: 'INVALID_SESSION',
+    }),
+  )
+  @ApiForbiddenResponse(
+    errrorResponse({
+      status: 403,
+      detail: 'Request origin is not allowed',
+      code: 'ORIGIN_NOT_ALLOWED',
+    }),
+  )
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
   async refresh(
@@ -166,8 +204,10 @@ export class AuthController {
 
   @Authenticated()
   @ApiBearerAuth()
+  @ApiUnauthorizedResponse(unauthorizedResponse)
   @Post('logout')
   @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiNoContentResponse()
   async logout(
     @CurrentAuth() identity: AuthenticatedIdentity,
     @Res({ passthrough: true }) response: Response,
@@ -182,8 +222,10 @@ export class AuthController {
 
   @Authenticated()
   @ApiBearerAuth()
+  @ApiUnauthorizedResponse(unauthorizedResponse)
   @Post('logout-all')
   @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiNoContentResponse()
   async logoutAll(
     @CurrentAuth() identity: AuthenticatedIdentity,
     @Res({ passthrough: true }) response: Response,
@@ -197,9 +239,12 @@ export class AuthController {
   }
 
   @Post('change-password')
+  @ApiBadRequestResponse(badRequestResponse)
   @Authenticated()
   @ApiBearerAuth()
+  @ApiUnauthorizedResponse(unauthorizedResponse)
   @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiNoContentResponse()
   @Header('Cache-Control', 'no-store')
   @ApiOperation({
     summary: 'Change the current user password',
@@ -223,6 +268,14 @@ export class AuthController {
   }
 
   @Post('forgot-password')
+  @ApiOkResponse({
+    schema: {
+      type: 'object',
+      required: ['message'],
+      properties: { message: { type: 'string' } },
+    },
+  })
+  @ApiBadRequestResponse(badRequestResponse)
   @Public()
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
@@ -239,8 +292,10 @@ export class AuthController {
   }
 
   @Post('reset-password')
+  @ApiBadRequestResponse(badRequestResponse)
   @Public()
   @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiNoContentResponse()
   @Header('Cache-Control', 'no-store')
   @ApiOperation({
     summary: 'Reset a password using a reset token',

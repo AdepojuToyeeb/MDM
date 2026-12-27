@@ -13,6 +13,9 @@ import {
 
 import {
   ApiTags,
+  ApiBadRequestResponse,
+  ApiNotFoundResponse,
+  ApiConflictResponse,
   ApiBearerAuth,
   ApiOperation,
   ApiHeader,
@@ -20,6 +23,10 @@ import {
   ApiNoContentResponse,
 } from '@nestjs/swagger';
 
+import {
+  badRequestResponse,
+  errrorResponse,
+} from '../../common/swagger/response.js';
 import { AccountsService } from './accounts.service.js';
 
 import { UpdateAccountStatusDto } from './dto/update-account-status.dto.js';
@@ -36,13 +43,20 @@ import {
   ApiAccessErrors,
 } from '../../common/swagger/tenant-access.js';
 
+const accountMissing = errrorResponse({
+  status: 404,
+  detail: 'Account not found',
+  code: 'ACCOUNT_NOT_FOUND',
+});
+
 @ApiHeader({
   name: 'X-API-Version',
   required: true,
   schema: { type: 'string', default: '1' },
 })
 @ApiTags('Accounts')
-@ApiAccessErrors()
+@ApiBadRequestResponse(badRequestResponse)
+@ApiAccessErrors(true)
 @ApiBearerAuth()
 @SystemOnly()
 @Controller({
@@ -74,6 +88,7 @@ export class AccountsController {
 
   @ApiOkResponse({ type: AccountResponseDto })
   @Get(':id')
+  @ApiNotFoundResponse(accountMissing)
   @ApiOperation({
     summary: 'Retrieve a global user account',
   })
@@ -88,6 +103,8 @@ export class AccountsController {
   }
 
   @Patch(':id/status')
+  @ApiNotFoundResponse(accountMissing)
+  @ApiConflictResponse({ description: 'Last active system administrator' })
   @ApiNoContentResponse()
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
@@ -107,6 +124,8 @@ export class AccountsController {
   }
 
   @Delete(':id')
+  @ApiNotFoundResponse(accountMissing)
+  @ApiConflictResponse({ description: 'Last active system administrator' })
   @ApiNoContentResponse()
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
