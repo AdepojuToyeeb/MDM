@@ -1,3 +1,4 @@
+import { sameUuid } from '../../common/utils/uuid.util.js';
 import { AuditService } from '../audit-logs/audit.service.js';
 import {
   AuditAction,
@@ -123,7 +124,7 @@ export class AccountsService {
     const administrators = await this.lockSystemAdministrators(manager);
 
     const actor = administrators.find(
-      (administrator) => administrator.id === identity.userId,
+      (administrator) => sameUuid(administrator.id, identity.userId),
     );
 
     // Revalidate the caller inside the transaction.
@@ -269,7 +270,7 @@ export class AccountsService {
     this.assertSystemAccess(identity);
 
     if (
-      identity.userId === userId.toLowerCase() &&
+      sameUuid(identity.userId, userId) &&
       dto.status === UserStatus.SUSPENDED
     ) {
       throw new ForbiddenException({
@@ -317,7 +318,7 @@ export class AccountsService {
   async remove(identity: AuthenticatedIdentity, userId: string): Promise<void> {
     this.assertSystemAccess(identity);
 
-    if (identity.userId === userId.toLowerCase()) {
+    if (sameUuid(identity.userId, userId)) {
       throw new ForbiddenException({
         message: 'You cannot remove your own account',
         code: 'SELF_REMOVAL_NOT_ALLOWED',

@@ -1,3 +1,4 @@
+import { sameUuid } from '../../common/utils/uuid.util.js';
 import {
   Injectable,
   NotFoundException,
@@ -380,7 +381,7 @@ export class UsersService {
   ) {
     assertPermission(context, PermissionKey.USERS_UPDATE);
 
-    if (context.userId === userId) {
+    if (sameUuid(context.userId, userId)) {
       throw new ForbiddenException({
         message: 'You cannot change your own role',
         code: 'SELF_ROLE_CHANGE_NOT_ALLOWED',
@@ -395,7 +396,7 @@ export class UsersService {
         role: currentRole,
       } = await this.findMembershipForUpdate(manager, context, userId);
 
-      if (membership.roleId === dto.roleId.toLowerCase()) {
+      if (sameUuid(membership.roleId, dto.roleId)) {
         return this.toUserResponse(membership, user, currentRole);
       }
 
@@ -440,7 +441,7 @@ export class UsersService {
     assertPermission(context, PermissionKey.USERS_SUSPEND);
 
     if (
-      context.userId === userId &&
+      sameUuid(context.userId, userId) &&
       dto.status === MembershipStatus.SUSPENDED
     ) {
       throw new ForbiddenException({
@@ -495,7 +496,7 @@ export class UsersService {
   async remove(context: TenantAccessContext, userId: string): Promise<void> {
     assertPermission(context, PermissionKey.USERS_DELETE);
 
-    if (context.userId === userId) {
+    if (sameUuid(context.userId, userId)) {
       throw new ForbiddenException({
         message: 'You cannot remove your own membership',
         code: 'SELF_REMOVAL_NOT_ALLOWED',
