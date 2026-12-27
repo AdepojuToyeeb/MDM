@@ -62,7 +62,7 @@ export class AuditLog {
 
   @Column({
     type: 'jsonb',
-    default: () => "'{}'::jsonb",
+    default: {},
   })
   metadata!: Record<string, unknown>;
 

@@ -11,6 +11,7 @@ import { PasswordModule } from './password.module.js';
 import { ACCESS_TOKEN_TTL_SECONDS } from '../../constants/auth.constant.js';
 import { AuthService } from './auth.service.js';
 import { AuthController } from './auth.controller.js';
+import { PasswordResetToken } from '../../entities/password-reset-token.entity.js';
 import { AuthSession } from '../../entities/auth-session.entity.js';
 import { JwtAuthGuard } from '../../common/guards/auth.guard.js';
 import { RouteAccessGuard } from '../../common/guards/route.guard.js';
@@ -23,7 +24,7 @@ import { PasswordManagementService } from './services/password-management.servic
     ConfigModule,
     PasswordModule,
     EmailModule,
-    TypeOrmModule.forFeature([AuthSession]),
+    TypeOrmModule.forFeature([AuthSession, PasswordResetToken]),
 
     JwtModule.registerAsync({
       imports: [ConfigModule],

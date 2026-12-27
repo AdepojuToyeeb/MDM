@@ -9,6 +9,14 @@ import { RolesModule } from '../modules/roles/roles.module.js';
 import { PermissionsModule } from '../modules/permissions/permissions.module.js';
 import { AuthModule } from '../modules/auth/auth.module.js';
 import { InvitationsModule } from '../modules/invitations/invitations.module.js';
+import { Tenant } from '../entities/tenant.entity.js';
+import { User } from '../entities/user.entity.js';
+import { TenantMembership } from '../entities/tenant-membership.entity.js';
+import { Role } from '../entities/role.entity.js';
+import { RolePermission } from '../entities/role-permission.entity.js';
+import { Permission } from '../entities/permission.entity.js';
+import { PasswordResetToken } from '../entities/password-reset-token.entity.js';
+import { AuditLog } from '../entities/audit-log.entity.js';
 import { AuthSession } from '../entities/auth-session.entity.js';
 import { Invitation } from '../entities/inviitation.entity.js';
 
@@ -42,8 +50,23 @@ it('builds metadata for all registered entity relationships', async () => {
     .compile();
 
   const dataSource = module.get(DataSource);
-  expect(dataSource.hasMetadata(AuthSession)).toBe(true);
-  expect(dataSource.hasMetadata(Invitation)).toBe(true);
-
-  await module.close();
+  try {
+    // Assert discovery only. Nest supplies the entities to the DataSource.
+    for (const entity of [
+      Tenant,
+      User,
+      TenantMembership,
+      Role,
+      RolePermission,
+      Permission,
+      AuthSession,
+      Invitation,
+      AuditLog,
+      PasswordResetToken,
+    ]) {
+      expect(dataSource.hasMetadata(entity), entity.name).toBe(true);
+    }
+  } finally {
+    await module.close();
+  }
 });
