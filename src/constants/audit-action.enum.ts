@@ -5,6 +5,7 @@ export enum AuditActorType {
 }
 
 export enum AuditResourceType {
+  DEVICE = 'DEVICE',
   TENANT = 'TENANT',
   USER = 'USER',
   ROLE = 'ROLE',
@@ -14,6 +15,9 @@ export enum AuditResourceType {
 }
 
 export enum AuditAction {
+  DEVICE_REGISTERED = 'DEVICE_REGISTERED',
+  DEVICE_UPDATED = 'DEVICE_UPDATED',
+
   // Tenants
   TENANT_CREATED = 'TENANT_CREATED',
   TENANT_UPDATED = 'TENANT_UPDATED',

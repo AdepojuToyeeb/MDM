@@ -1,4 +1,8 @@
 export enum PermissionKey {
+  DEVICES_CREATE = 'devices:create',
+  DEVICES_READ = 'devices:read',
+  DEVICES_UPDATE = 'devices:update',
+
   PERMISSIONS_READ = 'permissions:read',
 
   ROLES_READ = 'roles:read',

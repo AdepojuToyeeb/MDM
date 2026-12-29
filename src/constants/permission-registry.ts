@@ -1,6 +1,10 @@
 import { PermissionKey } from './permission-key.enum.js';
 
 export const PERMISSION_REGISTRY: Record<PermissionKey, string> = {
+  [PermissionKey.DEVICES_CREATE]: 'Register tenant devices',
+  [PermissionKey.DEVICES_READ]: 'View registered tenant devices',
+  [PermissionKey.DEVICES_UPDATE]: 'Edit registered device information',
+
   [PermissionKey.AUDIT_LOGS_READ]: 'View audit logs',
 
   [PermissionKey.PERMISSIONS_READ]: 'View available permissions',

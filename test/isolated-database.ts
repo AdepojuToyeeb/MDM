@@ -21,6 +21,8 @@ import { PasswordResetToken } from '../src/entities/password-reset-token.entity.
 import { CreatePasswordResetTokens1797724929396 } from '../src/database/migrations/1797724929396-CreatePasswordResetTokens.js';
 import { RenameSystemRole1797724929397 } from '../src/database/migrations/1797724929397-RenameSystemRole.js';
 
+import { Device } from '../src/entities/device.entity.js';
+import { CreateDevices1798506691000 } from '../src/database/migrations/1798506691000-CreateDevices.js';
 import { AuditLog } from '../src/entities/audit-log.entity.js';
 import { CreateAuditLogs1797729630856 } from '../src/database/migrations/1797729630856-CreateAuditLogs.js';
 
@@ -44,7 +46,10 @@ export const auditMigrations = [
 
 // Each suite owns a fresh database because the migrations explicitly target public.
 export async function createIsolatedDatabase(
-  migrations: (new () => MigrationInterface)[] = auditMigrations,
+  migrations: (new () => MigrationInterface)[] = [
+    ...auditMigrations,
+    CreateDevices1798506691000,
+  ],
 ) {
   if (!isTestDatabase)
     throw new Error('Set DB_DATABASE to a dedicated *_test database.');
@@ -64,6 +69,7 @@ export async function createIsolatedDatabase(
       PasswordResetToken,
       Invitation,
       AuditLog,
+      Device,
     ],
     migrations,
   });

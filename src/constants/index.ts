@@ -36,6 +36,7 @@ export enum InvitationStatus {
   REVOKED = 'REVOKED',
 }
 
+export * from './device.enum.js';
 export * from './permission-key.enum.js';
 export * from './audit-action.enum.js';
 export * from './permission-registry.js';

@@ -8,6 +8,7 @@ import { DataSource, In, type EntityManager } from 'typeorm';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { User } from '../../entities/user.entity.js';
 import { Role } from '../../entities/role.entity.js';
+import { Device } from '../../entities/device.entity.js';
 import { Tenant } from '../../entities/tenant.entity.js';
 import {
   PermissionKey,
@@ -124,6 +125,7 @@ export class AuditService {
   ): Promise<AuditLogResponseDto[]> {
     if (records.length === 0) return [];
     const userIds = new Set<string>();
+    const deviceIds = new Set<string>();
     const roleIds = new Set<string>();
     const tenantIds = new Set<string>();
     for (const record of records) {
@@ -133,6 +135,9 @@ export class AuditService {
         case AuditResourceType.USER:
         case AuditResourceType.ACCOUNT:
           userIds.add(record.resourceId);
+          break;
+        case AuditResourceType.DEVICE:
+          deviceIds.add(record.resourceId);
           break;
         case AuditResourceType.ROLE:
           roleIds.add(record.resourceId);
@@ -165,7 +170,7 @@ export class AuditService {
     const visibleTenantIds = [...tenantIds].filter(
       (id) => scope.kind === 'global' || id === scope.tenantId,
     );
-    const [users, roles, tenants] = await Promise.all([
+    const [users, roles, tenants, devices] = await Promise.all([
       userIds.size
         ? usersQuery
             .andWhere('user.id IN (:...userIds)', { userIds: [...userIds] })
@@ -184,6 +189,15 @@ export class AuditService {
         ? this.dataSource.getRepository(Tenant).find({
             select: { id: true, name: true },
             where: { id: In(visibleTenantIds) },
+          })
+        : [],
+      deviceIds.size
+        ? this.dataSource.getRepository(Device).find({
+            select: { id: true, name: true },
+            where: {
+              id: In([...deviceIds]),
+              ...(scope.kind === 'tenant' ? { tenantId: scope.tenantId } : {}),
+            },
           })
         : [],
     ]);
@@ -208,7 +222,11 @@ export class AuditService {
         { id: tenant.id, name: tenant.name },
       ]),
     );
+    const deviceNames = new Map<string, AuditResourceDto>(
+      devices.map((device) => [device.id, { id: device.id, name: device.name }]),
+    );
     const resources = new Map([
+      [AuditResourceType.DEVICE, deviceNames],
       [AuditResourceType.USER, userNames],
       [AuditResourceType.ACCOUNT, userNames],
       [AuditResourceType.ROLE, roleNames],
