@@ -16,6 +16,8 @@ import { Role } from '../entities/role.entity.js';
 import { RolePermission } from '../entities/role-permission.entity.js';
 import { Permission } from '../entities/permission.entity.js';
 import { PasswordResetToken } from '../entities/password-reset-token.entity.js';
+import { DevicesModule } from '../modules/devices/devices.module.js';
+import { Device } from '../entities/device.entity.js';
 import { AuditLog } from '../entities/audit-log.entity.js';
 import { AuthSession } from '../entities/auth-session.entity.js';
 import { Invitation } from '../entities/inviitation.entity.js';
@@ -43,6 +45,7 @@ it('builds metadata for all registered entity relationships', async () => {
       PermissionsModule,
       AuthModule,
       InvitationsModule,
+      DevicesModule,
     ],
   })
     .overrideProvider(ConfigService)
@@ -62,6 +65,7 @@ it('builds metadata for all registered entity relationships', async () => {
       AuthSession,
       Invitation,
       AuditLog,
+      Device,
       PasswordResetToken,
     ]) {
       expect(dataSource.hasMetadata(entity), entity.name).toBe(true);
