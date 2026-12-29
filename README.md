@@ -218,3 +218,131 @@ upgrade path before this step. Do not clear rows or blindly mark it applied.
    for rollback because custom grants cannot be inferred from the legacy enum.
 
 See the [production readiness backlog](docs/engineering/production-readiness.md).
+
+## Device registry
+
+A device is a persistent administrative asset owned by one tenant. Registration
+allocates a UUID and stores the administrator's description of the hardware.
+Future enrollments, credentials, assignments and reported inventory belong in
+separate records. Agent observations must preserve the registered manufacturer
+and model even when the actual hardware differs. Enrollment, inventory,
+telemetry, MQTT, remote control and lifecycle transitions are outside this release.
+
+### Deployment and access
+
+After checking the database target and the legacy upgrade gate above, inspect
+pending migrations. Apply the reviewed migrations and synchronize the permission
+catalogue before starting the application.
+
+```sh
+npm run migration:show
+npm run migration:run
+npm run permissions:sync
+npm run start:dev
+```
+
+`1798506691000-CreateDevices.ts` adds the registry without seeding assets.
+**Reverting this migration drops the table and destroys all registry records.**
+Startup never applies migrations automatically. Synchronization registers keys.
+Grant them explicitly to the appropriate tenant roles.
+
+Send `Authorization: Bearer <token>` and `X-API-Version: 1`. Members may omit
+`X-Tenant-ID` or supply their own UUID. A different tenant selector returns 403.
+System administrators bypass role permissions. They must select an active
+tenant for writes and detail. They may omit the selector on lists to include
+all visible tenants or select one tenant, including a suspended tenant.
+
+| Operation | Permission | Success | Important errors |
+| --- | --- | --- | --- |
+| POST /api/devices | devices:create | 201 device | 400 invalid input, 409 duplicate identifier |
+| GET /api/devices | devices:read | 200 page with tenant summaries | 400 invalid filter or sort |
+| GET /api/devices/:id | devices:read | 200 device | 400 invalid UUID, 404 missing or foreign device |
+| PATCH /api/devices/:id | devices:update | 200 device | 400 empty or invalid edit, 404 missing or foreign device, 409 duplicate or restricted edit |
+
+Create requires a trimmed `name` (1–150 characters). Optional nullable fields are
+`serialNumber` (150), `assetTag` (100), `manufacturer` (100), `model` (150)
+and `description` (2000). Blank values fail validation. PATCH accepts only
+these six fields, preserves omitted fields and clears nullable values on null.
+Tenant ownership, lifecycle fields and timestamps are server-controlled.
+Scoped lookups return the same `DEVICE_NOT_FOUND` for missing and inaccessible IDs.
+
+Registration sets ANDROID, CUSTOM_AGENT and PENDING_ENROLLMENT. Only a pending
+device with no first enrollment can change or clear its serial number.
+ACTIVE and SUSPENDED devices permit other metadata edits. DECOMMISSIONING and
+DECOMMISSIONED devices reject edits. No endpoint changes status.
+
+### Integrity and audit
+
+- Name checks reject empty or untrimmed names. Identifier checks require nonempty
+  printable ASCII (space through tilde) after trimming, with uppercase letters.
+  Internal spaces and punctuation remain significant. The API uppercases input.
+- Ordinary unique constraints on tenant plus serial and tenant plus asset tag
+  allow multiple nulls and reuse across tenants. Soft deletion reserves values.
+  Physical ownership verification belongs to enrollment. The unique ID and tenant
+  pair supports future same-tenant foreign keys.
+- Restrictive foreign keys protect tenant ownership and the optional global user
+  credited with decommissioning. A completed decommission requires time and reason.
+  Completion fields remain null in other states.
+- Writes lock the active tenant before any target device. Registration records
+  DEVICE_REGISTERED with platform, provider and status. Effective updates record
+  DEVICE_UPDATED with changed field names only. Both use resource DEVICE and
+  commit atomically with the asset. Unchanged edits preserve updatedAt. Audit
+  reads batch visible device names and IDs without copying asset identifiers.
+
+### Device queries
+
+Lists return `{ "data": [], "total": 0, "page": 1, "limit": 20 }`.
+Each item includes `tenant` with ID and name. Page numbers start at 1 and the
+maximum limit is 100. Use `search` for case-insensitive literal substrings
+of name, serial or tag, including literal percent and underscore. Combine with
+`manufacturer` (case-insensitive exact), `platform`, `managementProvider` and
+`status`. Use `sortBy` with name, serialNumber, assetTag, manufacturer, model,
+status, createdAt, updatedAt or lastSeenAt and `sortOrder` ASC or DESC.
+The default is createdAt DESC. ID breaks ties in the same direction. Nulls sort last.
+
+Tenant/status supports scoped status queries. Tenant/creation/ID and global
+creation/ID indexes support default ordered pages with backward scans. Leading
+wildcard search may scan the authorized rows. Measure larger datasets before
+adding specialized indexes.
+
+### Example requests
+
+Use a tenant member token with all three device grants. Set DEVICE to the
+returned ID before the detail and edit requests.
+
+```bash
+URL='http://localhost:3000/api/devices'
+TOKEN='<tenant-member-access-token>'
+TENANT='<tenant-uuid>'
+OTHER='<other-tenant-uuid>'
+auth=(-H "Authorization: Bearer $TOKEN" -H 'X-API-Version: 1')
+headers=("${auth[@]}" -H "X-Tenant-ID: $TENANT" -H 'Content-Type: application/json')
+
+curl -i "${headers[@]}" "$URL" -d '{"name":"Reception","serialNumber":"sam001","assetTag":"ABJ-001"}'
+curl -i "${headers[@]}" "$URL?search=sam&page=1&limit=20"
+DEVICE='<returned-device-uuid>'
+curl -i "${headers[@]}" "$URL/$DEVICE"
+curl -i "${headers[@]}" -X PATCH "$URL/$DEVICE" -d '{"name":"Front desk","assetTag":null}'
+# Normalized duplicate serial returns 409
+curl -i "${headers[@]}" "$URL" -d '{"name":"Second","serialNumber":" SAM001 "}'
+# Foreign tenant selection returns 403
+curl -i "${auth[@]}" -H "X-Tenant-ID: $OTHER" "$URL"
+```
+
+### Verification
+
+Use a dedicated PostgreSQL 17 instance with a fixture role allowed to create
+databases and install uuid-ossp. The control database must exist and end in
+`_test`. Supply the application's other required test configuration. The
+fixture creates and drops a random database per suite. The commands below
+exclude the suite that executes the administrator provisioning script.
+
+```bash
+npx tsc --noEmit
+npm run build
+npm run lint
+npm test
+DB_HOST='<isolated-host>' DB_PORT='<isolated-port>' DB_USERNAME='<fixture-role>' \
+  DB_PASSWORD='<fixture-password>' DB_DATABASE=devices_test NODE_ENV=test \
+  npm run test:e2e -- --exclude test/admin-create-audit.e2e-spec.ts
+```
