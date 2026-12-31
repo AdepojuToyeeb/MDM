@@ -1,4 +1,5 @@
 import { generateKeyPairSync, randomUUID, randomBytes } from 'node:crypto';
+import { CompletionService } from '../enrollment-requests/completion.service.js';
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import { AgentEnrollmentService } from './agent-enrollment.service.js';
@@ -77,6 +78,7 @@ async function fixture() {
         useValue: { manager: { findOneBy }, transaction },
       },
       { provide: AuditService, useValue: { record } },
+      { provide: CompletionService, useValue: {} },
       { provide: EnrollmentChallenges, useValue: { issue } },
       { provide: EnrollmentSessionService, useValue: {} },
     ],
@@ -141,7 +143,7 @@ it.each([
   'disabled',
   'missing device',
   'wrong serial',
-  'automatic',
+
   'token only',
   'expired',
   'reserved',
@@ -155,11 +157,6 @@ it.each([
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(token);
   if (reason === 'wrong serial') device.serialNumber = 'OTHER';
-  if (reason === 'automatic')
-    for (const p of [policy, token]) {
-      p.approvalMode = 'AUTOMATIC';
-      p.requireIndependentApproval = false;
-    }
   if (reason === 'token only') policy.enrollmentMode = 'TOKEN_ONLY';
   if (reason === 'expired') token.expiryCeiling = new Date(0);
   if (reason === 'reserved')

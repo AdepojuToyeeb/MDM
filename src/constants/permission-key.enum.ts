@@ -1,4 +1,10 @@
 export enum PermissionKey {
+  ENROLLMENT_REQUESTS_READ = 'enrollment-requests:read',
+  ENROLLMENT_REQUESTS_APPROVE = 'enrollment-requests:approve',
+  ENROLLMENT_REQUESTS_APPROVE_BULK = 'enrollment-requests:approve-bulk',
+  ENROLLMENT_REQUESTS_REJECT = 'enrollment-requests:reject',
+  ENROLLMENT_REQUESTS_CANCEL = 'enrollment-requests:cancel',
+  DEVICE_ENROLLMENTS_READ = 'device-enrollments:read',
   ENROLLMENT_SETTINGS_READ = 'enrollment-settings:read',
   ENROLLMENT_SETTINGS_UPDATE = 'enrollment-settings:update',
   ENROLLMENT_TOKENS_CREATE = 'enrollment-tokens:create',

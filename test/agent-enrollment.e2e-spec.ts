@@ -110,6 +110,7 @@ describe.skipIf(!isTestDatabase)('agent enrollment', () => {
     if (typeof name !== 'string' || !/^mdm_[a-f0-9]+_test$/.test(name))
       throw Error('Expected disposable database');
     vi.stubEnv('DB_DATABASE', name);
+    vi.stubEnv('OWNERSHIP_DIGEST_KEYS', '1:' + randomBytes(32).toString('hex'));
     vi.stubEnv('AGENT_ENROLLMENT_ENABLED', 'true');
     vi.stubEnv('ENROLLMENT_JWT_SECRET', randomBytes(32).toString('hex'));
     vi.stubEnv('JWT_SECRET', randomBytes(32).toString('hex'));
@@ -279,8 +280,9 @@ describe.skipIf(!isTestDatabase)('agent enrollment', () => {
         );
       if (method === 'get')
         expect(op.security).toContainEqual({ enrollment: [] });
-      const ref =
-        op.responses[res.status].content['application/json'].schema.$ref;
+      const schema =
+        op.responses[res.status].content['application/json'].schema;
+      const ref = schema.$ref ?? schema.oneOf[0].$ref;
       expect(
         new Set(spec.components.schemas[ref.split('/').pop()].required),
       ).toEqual(new Set(Object.keys(res.body)));
@@ -412,11 +414,13 @@ describe.skipIf(!isTestDatabase)('agent enrollment', () => {
     await submit().expect(401);
     expect(await attempts()).toHaveLength(0);
   });
-  it('blocks unbound, automatic and exhausted paths', async () => {
+  it('blocks unresolved pre-registered and exhausted paths', async () => {
     const unbound = await issue({ deviceId: null });
-    await submit({ ...data(), enrollmentToken: unbound.body.token }).expect(
-      403,
-    );
+    await submit({
+      ...data(),
+      deviceInfo: {},
+      enrollmentToken: unbound.body.token,
+    }).expect(403);
     await admin('post', tokens + '/' + tokenId + '/revoke').expect(204);
     await submit().expect(401);
     await patch({
@@ -424,7 +428,7 @@ describe.skipIf(!isTestDatabase)('agent enrollment', () => {
       requireIndependentApproval: false,
     });
     const auto = await issue();
-    await submit({ ...data(), enrollmentToken: auto.body.token }).expect(403);
+
     await db.query(
       'UPDATE device_enrollment_tokens SET exhausted_at=clock_timestamp() WHERE id=$1',
       [auto.body.id],

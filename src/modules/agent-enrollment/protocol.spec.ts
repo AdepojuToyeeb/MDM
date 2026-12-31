@@ -217,6 +217,7 @@ it('defaults off and rejects shared key bytes, issuer and audience', () => {
   const enabled = {
     ...base,
     AGENT_ENROLLMENT_ENABLED: true,
+    OWNERSHIP_DIGEST_KEYS: '1:' + randomBytes(32).toString('hex'),
     ENROLLMENT_JWT_SECRET: randomBytes(32).toString('hex'),
   };
   expect(envValidationSchema.validate(enabled).error).toBeUndefined();

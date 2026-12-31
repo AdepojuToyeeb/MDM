@@ -1,19 +1,23 @@
 import {
+  CompletionService,
+  outcome,
+  recoveryUntil,
+} from '../enrollment-requests/completion.service.js';
+import { eligible, ended, manual } from '../enrollment-requests/eligibility.js';
+import {
   ConflictException,
   Injectable,
   NotFoundException,
   ForbiddenException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { DataSource, In, type EntityManager } from 'typeorm';
+import { DataSource, In, IsNull, type EntityManager } from 'typeorm';
 import {
   AuditAction as Action,
   AuditActorType as Actor,
   AuditResourceType,
   DeviceKeyAlgorithm,
-  DeviceStatus,
   EnrollmentApprovalMode as Approval,
-  EnrollmentPath,
   EnrollmentRequestStatus as State,
   EnrollmentTokenStatus as Lifecycle,
   TenantStatus,
@@ -31,7 +35,6 @@ import { reservations } from '../enrollment-persistence/reservations.js';
 import {
   canTransition,
   holdsReservation,
-  isRequestExpired,
   reservationCapacity,
   reservationDeadline,
 } from '../enrollment-persistence/request-lifecycle.js';
@@ -50,7 +53,6 @@ import {
 import type {
   SubmitEnrollmentDto,
   VerifyEnrollmentDto,
-  StatusResponseDto,
 } from './enrollment.dto.js';
 
 const lock = { mode: 'pessimistic_write' } as const;
@@ -64,40 +66,11 @@ function unavailable(): never {
     message: 'Enrollment path unavailable',
   });
 }
-function eligible(
-  device: Device,
-  policy: Policy,
-  serial: string | null,
-  request?: Attempt,
-) {
-  return (
-    device.status === DeviceStatus.PENDING_ENROLLMENT &&
-    !device.firstEnrolledAt &&
-    policy.effectivePaths.includes(EnrollmentPath.EXISTING_ASSET) &&
-    (policy.effectiveApprovalMode === Approval.MANUAL ||
-      request?.approvalMode === Approval.MANUAL) &&
-    (!policy.effectiveRequireSerialNumber ||
-      !!(serial && device.serialNumber)) &&
-    (!serial || !device.serialNumber || device.serialNumber === serial)
-  );
-}
-function ended(row: Attempt, policy: Policy, now: Date) {
-  if (
-    policy.status === Lifecycle.REVOKED ||
-    policy.status === Lifecycle.EXHAUSTED
-  )
-    return State.CANCELLED;
-  if (
-    policy.status === Lifecycle.EXPIRED ||
-    isRequestExpired(row, policy.effectiveExpiresAt, now)
-  )
-    return State.EXPIRED;
-  return null;
-}
 @Injectable()
 export class AgentEnrollmentService {
   constructor(
     private readonly db: DataSource,
+    private readonly completion: CompletionService,
     private readonly audit: AuditService,
     private readonly challenges: EnrollmentChallenges,
     private readonly sessions: EnrollmentSessionService,
@@ -128,42 +101,59 @@ export class AgentEnrollmentService {
   private async scope(
     m: EntityManager,
     tenantId: string,
-    deviceId: string,
+    deviceId: string | null,
     tokenId: string,
     hash?: string,
+    serial?: string | null,
   ) {
     const settings = await getSettings(m, tenantId, true).catch((error) => {
       if (error instanceof NotFoundException) denied();
       throw error;
     });
-    const device = await m.findOne(Device, {
-      where: { tenantId, id: deviceId },
-      lock,
-    });
+    const device = deviceId
+      ? await m.findOne(Device, { where: { tenantId, id: deviceId }, lock })
+      : serial
+        ? await m.findOne(Device, {
+            where: { tenantId, serialNumber: serial },
+            withDeleted: true,
+            lock,
+          })
+        : null;
     const token = await m.findOne(Token, {
       where: {
         id: tokenId,
         tenantId,
-        deviceId,
         ...(hash ? { tokenHash: hash } : {}),
       },
       lock,
     });
-    if (!token || !device) denied();
+    if (
+      !token ||
+      (deviceId && !device) ||
+      (token.deviceId && token.deviceId !== deviceId) ||
+      (hash && token.deviceId !== deviceId)
+    )
+      denied();
     return { settings, device, token };
   }
   private async current(m: EntityManager, source: Attempt) {
     const { tenantId, deviceId, enrollmentTokenId, id, installationId } =
       source;
-    if (!deviceId) denied();
+
     const scope = await this.scope(m, tenantId, deviceId, enrollmentTokenId);
     const row = await m
       .createQueryBuilder(Attempt, 'r')
       .addSelect('r.publicKey')
-      .where({ id, tenantId, deviceId, enrollmentTokenId, installationId })
+      .where({
+        id,
+        tenantId,
+        deviceId: deviceId ?? IsNull(),
+        enrollmentTokenId,
+        installationId,
+      })
       .setLock('pessimistic_write')
       .getOne();
-    if (!row || row.approvalMode !== Approval.MANUAL) denied();
+    if (!row) denied();
     return { ...scope, row };
   }
   private async capacity(
@@ -180,8 +170,7 @@ export class AgentEnrollmentService {
     const tokenHash = hashEnrollmentToken(dto.enrollmentToken);
     const source = await this.db.manager.findOneBy(Token, { tokenHash });
     if (!source) denied();
-    const { tenantId, deviceId } = source;
-    if (!deviceId) unavailable();
+    const { tenantId } = source;
     const { publicKey, publicKeyFingerprint } = parseKey(dto.publicKey);
     const installationId = dto.installationId.toLowerCase(),
       idempotencyKey = header.toLowerCase();
@@ -195,10 +184,12 @@ export class AgentEnrollmentService {
       const { settings, device, token } = await this.scope(
         m,
         tenantId,
-        deviceId,
+        source.deviceId,
         source.id,
         tokenHash,
+        info.serialNumber,
       );
+      const deviceId = device?.id ?? null;
       const prior = await m.findOne(Attempt, {
         where: { tenantId, enrollmentTokenId: token.id, idempotencyKey },
         lock,
@@ -219,8 +210,7 @@ export class AgentEnrollmentService {
       if (!settings.enabled) unavailable();
       if (prior && prior.requestFingerprint !== requestFingerprint)
         conflict('IDEMPOTENCY_CONFLICT');
-      if (!eligible(device, policy, info.serialNumber, prior ?? undefined))
-        unavailable();
+      if (!eligible(device, policy, info.serialNumber)) unavailable();
       if (prior) {
         if (
           prior.deviceId !== deviceId ||
@@ -288,7 +278,10 @@ export class AgentEnrollmentService {
         publicKeyFingerprint,
         keyAlgorithm: DeviceKeyAlgorithm.ECDSA_P256,
         status: State.PENDING_VERIFICATION,
-        approvalMode: policy.effectiveApprovalMode,
+        approvalMode:
+          !token.deviceId && device
+            ? Approval.MANUAL
+            : policy.effectiveApprovalMode,
         requireIndependentApproval: policy.effectiveRequireIndependentApproval,
         createdAt: now,
         updatedAt: now,
@@ -324,9 +317,13 @@ export class AgentEnrollmentService {
       const { settings, device, token, row } = await this.current(m, source);
       const now = await decisionTime(m),
         policy = evaluateToken(token, settings, now);
+      if (row.status === State.COMPLETED) {
+        await outcome(m, row, now);
+        return this.challenges.issue(m, row, recoveryUntil(row), now);
+      }
       if (
         ended(row, policy, now) ||
-        !eligible(device, policy, row.serialNumber, row) ||
+        !eligible(device, policy, row.serialNumber) ||
         (!settings.enabled && row.status !== State.PENDING_APPROVAL)
       )
         denied();
@@ -344,10 +341,18 @@ export class AgentEnrollmentService {
     const verified = await this.db.transaction(async (m) => {
       const { settings, device, token, row } = await this.current(m, proof.row);
       const now = await this.challenges.consume(m, row, proof);
+      if (row.status === State.COMPLETED) {
+        await outcome(m, row, now);
+        return {
+          installationId: row.installationId,
+          deadline: recoveryUntil(row),
+          completed: true,
+        };
+      }
       const policy = evaluateToken(token, settings, now);
       if (
         ended(row, policy, now) ||
-        !eligible(device, policy, row.serialNumber, row)
+        !eligible(device, policy, row.serialNumber)
       )
         proofFailed();
       if (row.status === State.PENDING_APPROVAL) {
@@ -365,17 +370,43 @@ export class AgentEnrollmentService {
           ),
         };
       }
+      const requiresReview = manual(row, policy);
       if (
         !policy.isUsable ||
-        !canTransition(row.status, State.PENDING_APPROVAL)
+        !canTransition(
+          row.status,
+          requiresReview ? State.PENDING_APPROVAL : State.COMPLETED,
+        )
       )
         unavailable();
+      if (!requiresReview) {
+        row.verifiedAt = now;
+        await this.record(
+          m,
+          row,
+          Action.ENROLLMENT_REQUEST_VERIFIED,
+          Actor.VERIFIED_INSTALLATION,
+          correlation,
+        );
+        const result = await this.completion.complete(
+          m,
+          { row, token, settings, device },
+          { kind: 'automatic', challengeExpiry: proof.challenge.expiresAt },
+          correlation,
+        );
+        return {
+          installationId: row.installationId,
+          deadline: new Date(result.enrolledAt.getTime() + 86400000),
+          completed: true,
+        };
+      }
       await this.capacity(m, token, policy, now);
       const deadline = reservationDeadline(now, policy.effectiveExpiresAt);
       if (deadline <= now) proofFailed();
       const patch = {
         verifiedAt: now,
         reservedAt: now,
+        approvalMode: Approval.MANUAL,
         reservationExpiresAt: deadline,
         status: State.PENDING_APPROVAL,
         requireIndependentApproval:
@@ -397,31 +428,47 @@ export class AgentEnrollmentService {
       );
       return { installationId: row.installationId, deadline };
     });
-    return this.sessions.issue(id, verified.installationId, verified.deadline);
+    const session = this.sessions.issue(
+      id,
+      verified.installationId,
+      verified.deadline,
+    );
+    if (verified.completed)
+      return {
+        requestId: id,
+        status: State.COMPLETED,
+        accessToken: session.accessToken,
+        expiresIn: session.expiresIn,
+        tokenType: session.tokenType,
+        recoveryExpiresAt: verified.deadline,
+      };
+    return session;
   }
-  status(id: string, installationId: string): Promise<StatusResponseDto> {
+  status(id: string, installationId: string) {
     return this.db.transaction('REPEATABLE READ', async (m) => {
       const row = await m.findOneBy(Attempt, { id, installationId });
-      if (
-        !row ||
-        !row.verifiedAt ||
-        !row.deviceId ||
-        row.status === State.COMPLETED ||
-        row.status === State.PENDING_VERIFICATION
-      )
+      if (!row || !row.verifiedAt || row.status === State.PENDING_VERIFICATION)
         denied();
       const { tenantId } = row;
       const token = await m.findOneBy(Token, {
         tenantId,
         id: row.enrollmentTokenId,
-        deviceId: row.deviceId,
       });
       const tenant = await m.findOneBy(Tenant, {
         id: tenantId,
         status: TenantStatus.ACTIVE,
       });
-      const device = await m.findOneBy(Device, { tenantId, id: row.deviceId });
-      if (!token || !tenant || !device) denied();
+      if (!tenant || !token) denied();
+      if (row.status === State.COMPLETED)
+        return outcome(m, row, await decisionTime(m));
+      const device = row.deviceId
+        ? await m.findOneBy(Device, { tenantId, id: row.deviceId })
+        : null;
+      if (
+        (row.deviceId && !device) ||
+        (token.deviceId && token.deviceId !== row.deviceId)
+      )
+        denied();
       const settings = await getSettings(m, tenantId);
       const now = await decisionTime(m),
         policy = evaluateToken(token, settings, now);
@@ -443,8 +490,7 @@ export class AgentEnrollmentService {
           : null,
         paused:
           pending &&
-          (!settings.enabled ||
-            !eligible(device, policy, row.serialNumber, row)),
+          (!settings.enabled || !eligible(device, policy, row.serialNumber)),
         pollAfterSeconds,
       };
     });

@@ -40,6 +40,7 @@ export const cliEnvValidationSchema = Joi.object({
 
 export const envValidationSchema = cliEnvValidationSchema
   .keys({
+    OWNERSHIP_DIGEST_KEYS: Joi.string().allow('').default(''),
     AGENT_ENROLLMENT_ENABLED: Joi.boolean().default(false),
     ENROLLMENT_JWT_SECRET: Joi.string().allow('').default(''),
     ENROLLMENT_JWT_ISSUER: enrollmentName('JWT_ISSUER', 'mdm-agent-enrollment'),
@@ -55,9 +56,41 @@ export const envValidationSchema = cliEnvValidationSchema
         env.ENROLLMENT_JWT_AUDIENCE === env.JWT_AUDIENCE)
     )
       return helpers.error('any.invalid');
+    if (
+      !validOwnershipKeys(
+        env.OWNERSHIP_DIGEST_KEYS,
+        env.JWT_SECRET,
+        env.ENROLLMENT_JWT_SECRET,
+        env.AGENT_ENROLLMENT_ENABLED,
+      )
+    )
+      return helpers.error('any.invalid');
     return env;
   })
   .messages({
     'any.invalid':
-      'Agent enrollment requires an independent 64-hex signing key, issuer and audience',
+      'Agent enrollment requires an independent 64-hex signing and versioned ownership keys, issuer and audience',
   });
+
+export function validOwnershipKeys(
+  input: string,
+  human: string,
+  enrollment: string,
+  enabled: boolean,
+) {
+  if (!input) return !enabled;
+  const versions = new Set<string>(),
+    keys = new Set([human.toLowerCase(), enrollment.toLowerCase()]);
+  const pairs = input.toLowerCase().split(',');
+  return (
+    pairs.length <= 16 &&
+    pairs.every((pair) => {
+      if (!/^[1-9][0-9]{0,8}:[a-f0-9]{64}$/.test(pair)) return false;
+      const [version, key] = pair.split(':');
+      if (versions.has(version) || keys.has(key)) return false;
+      versions.add(version);
+      keys.add(key);
+      return true;
+    })
+  );
+}

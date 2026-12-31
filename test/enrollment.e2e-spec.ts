@@ -367,7 +367,21 @@ describe.skipIf(!isTestDatabase)('enrollment administration', () => {
         .filter((path) => path.includes('enrollment'))
         .sort(),
     ).toEqual(
-      [config, tokens, all, tokens + '/{id}', tokens + '/{id}/revoke'].sort(),
+      [
+        config,
+        tokens,
+        all,
+        tokens + '/{id}',
+        tokens + '/{id}/revoke',
+        '/api/enrollment-requests',
+        '/api/enrollment-requests/{id}',
+        '/api/enrollment-requests/{id}/approve',
+        '/api/enrollment-requests/{id}/cancel',
+        '/api/enrollment-requests/{id}/reject',
+        '/api/enrollment-requests/bulk-approve',
+        '/api/device-enrollments',
+        '/api/device-enrollments/{id}',
+      ].sort(),
     );
     for (const [url, method, response] of [
       [config, 'get', await api('get', config)],

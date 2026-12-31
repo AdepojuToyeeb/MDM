@@ -16,6 +16,8 @@ import {
   ApiOperation,
   ApiResponse,
   ApiTags,
+  ApiExtraModels,
+  getSchemaPath,
 } from '@nestjs/swagger';
 import {
   AgentAccess,
@@ -35,8 +37,16 @@ import {
   ChallengeResponseDto,
   SessionResponseDto,
   StatusResponseDto,
+  CompletedSessionDto,
+  CompletedOutcomeDto,
 } from './enrollment.dto.js';
 
+@ApiExtraModels(
+  SessionResponseDto,
+  StatusResponseDto,
+  CompletedSessionDto,
+  CompletedOutcomeDto,
+)
 @ApiTags('Agent Enrollment')
 @ApiResponse(badRequestResponse)
 @ApiResponse(
@@ -62,9 +72,9 @@ export class AgentEnrollmentController {
   @Post()
   @AgentAccess(RouteAccess.AGENT_SUBMISSION)
   @ApiOperation({
-    summary: 'Submit a device-bound manual attempt with the enrollment secret',
+    summary: 'Submit an enrollment attempt with the enrollment secret',
     description:
-      'Only pre-registered assets. Retry with the same UUID and content for a fresh challenge. No activation.',
+      'Bound, pre-registered or new assets under effective token policy. Retry identical submissions for a fresh challenge.',
   })
   @ApiHeader({
     name: 'Idempotency-Key',
@@ -135,9 +145,17 @@ export class AgentEnrollmentController {
     summary:
       'Verify P-256 proof and obtain a status-only bearer for up to 15 minutes',
     description:
-      'Initial proof reserves one use. Recovery and renewal preserve the deadline.',
+      'Manual proof reserves a use. Eligible automatic proof completes enrollment. Completed recovery is limited to 24 hours.',
   })
-  @ApiResponse({ status: 200, type: SessionResponseDto })
+  @ApiResponse({
+    status: 200,
+    schema: {
+      oneOf: [
+        { $ref: getSchemaPath(SessionResponseDto) },
+        { $ref: getSchemaPath(CompletedSessionDto) },
+      ],
+    },
+  })
   @ApiResponse(
     errrorResponse({ status: 403, detail: 'Enrollment path unavailable' }),
   )
@@ -160,7 +178,15 @@ export class AgentEnrollmentController {
   @ApiOperation({
     summary: 'Poll the bound request no faster than every five seconds',
   })
-  @ApiResponse({ status: 200, type: StatusResponseDto })
+  @ApiResponse({
+    status: 200,
+    schema: {
+      oneOf: [
+        { $ref: getSchemaPath(StatusResponseDto) },
+        { $ref: getSchemaPath(CompletedOutcomeDto) },
+      ],
+    },
+  })
   status(@Param('id') id: string, @Req() req: AgentRequest) {
     return this.service.status(id.toLowerCase(), req.sessionInstallation!);
   }

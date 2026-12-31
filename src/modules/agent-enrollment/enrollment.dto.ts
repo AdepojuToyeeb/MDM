@@ -133,7 +133,9 @@ export class VerifyEnrollmentDto {
 }
 export class ChallengeResponseDto {
   @ApiProperty({ format: 'uuid' }) requestId!: string;
-  @ApiProperty({ enum: ['PENDING_VERIFICATION', 'PENDING_APPROVAL'] })
+  @ApiProperty({
+    enum: ['PENDING_VERIFICATION', 'PENDING_APPROVAL', 'COMPLETED'],
+  })
   status!: EnrollmentRequestStatus;
   @ApiProperty({ format: 'uuid' }) challengeId!: string;
   @ApiProperty() challenge!: string;
@@ -165,4 +167,21 @@ export class StatusResponseDto {
   reservationExpiresAt!: Date | null;
   @ApiProperty() paused!: boolean;
   @ApiProperty({ example: 5 }) pollAfterSeconds!: number;
+}
+
+export class CompletedSessionDto {
+  @ApiProperty({ format: 'uuid' }) requestId!: string;
+  @ApiProperty({ enum: ['COMPLETED'] }) status!: string;
+  @ApiProperty() accessToken!: string;
+  @ApiProperty({ enum: ['Bearer'] }) tokenType!: string;
+  @ApiProperty({ type: 'integer', maximum: 900 }) expiresIn!: number;
+  @ApiProperty({ type: String, format: 'date-time' }) recoveryExpiresAt!: Date;
+}
+export class CompletedOutcomeDto {
+  @ApiProperty({ format: 'uuid' }) requestId!: string;
+  @ApiProperty({ enum: ['COMPLETED'] }) status!: string;
+  @ApiProperty({ format: 'uuid' }) deviceId!: string;
+  @ApiProperty({ format: 'uuid' }) enrollmentId!: string;
+  @ApiProperty({ format: 'uuid' }) credentialId!: string;
+  @ApiProperty({ type: String, format: 'date-time' }) enrolledAt!: Date;
 }

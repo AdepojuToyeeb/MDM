@@ -30,6 +30,7 @@ export async function decisionTime(manager: EntityManager) {
   return row.instant;
 }
 function matches(state: State, purpose: Purpose) {
+  if (state === State.COMPLETED) return purpose === Purpose.ENROLLMENT_RECOVERY;
   return state === State.PENDING_VERIFICATION
     ? purpose === Purpose.INITIAL_VERIFICATION
     : state === State.PENDING_APPROVAL &&
@@ -75,7 +76,9 @@ export class EnrollmentChallenges {
         expiry.getTime(),
         (initial
           ? row.verificationExpiresAt
-          : row.reservationExpiresAt!
+          : row.status === State.COMPLETED
+            ? expiry
+            : row.reservationExpiresAt!
         ).getTime(),
       ),
     );

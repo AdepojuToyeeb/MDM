@@ -1,6 +1,12 @@
 import { PermissionKey } from './permission-key.enum.js';
 
 export const PERMISSION_REGISTRY: Record<PermissionKey, string> = {
+  [PermissionKey.ENROLLMENT_REQUESTS_READ]: 'Read enrollment attempts',
+  [PermissionKey.ENROLLMENT_REQUESTS_APPROVE]: 'Approve verified enrollment requests',
+  [PermissionKey.ENROLLMENT_REQUESTS_APPROVE_BULK]: 'Approve selected requests with individual approval authority',
+  [PermissionKey.ENROLLMENT_REQUESTS_REJECT]: 'Reject verified requests',
+  [PermissionKey.ENROLLMENT_REQUESTS_CANCEL]: 'Cancel pending requests',
+  [PermissionKey.DEVICE_ENROLLMENTS_READ]: 'Read device enrollment history',
   [PermissionKey.ENROLLMENT_SETTINGS_READ]: 'Read tenant enrollment settings',
   [PermissionKey.ENROLLMENT_SETTINGS_UPDATE]: 'Configure, enable or pause tenant enrollment',
   [PermissionKey.ENROLLMENT_TOKENS_CREATE]: 'Issue enrollment tokens',
