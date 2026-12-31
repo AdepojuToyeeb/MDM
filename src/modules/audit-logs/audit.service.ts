@@ -290,7 +290,14 @@ export class AuditService {
     ) {
       throw new Error('User audit events require a valid actor ID');
     }
-    if (event.actorType === AuditActorType.SYSTEM && event.actorId !== null) {
+    if (
+      [
+        AuditActorType.SYSTEM,
+        AuditActorType.ENROLLMENT_ATTEMPT,
+        AuditActorType.VERIFIED_INSTALLATION,
+      ].includes(event.actorType) &&
+      event.actorId !== null
+    ) {
       throw new Error('System audit events must not identify a human actor');
     }
     if (

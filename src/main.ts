@@ -1,3 +1,4 @@
+import {limitEnrollmentBody} from './modules/agent-enrollment/body-limit.js';
 import { NestFactory } from '@nestjs/core';
 import { AppModule, ObserveInstrument } from './app.module.js';
 import { setupSwagger } from './swagger.js';
@@ -11,6 +12,7 @@ async function bootstrap() {
     bufferLogs: true,
   });
 
+  limitEnrollmentBody(app);
   if (process.env.NODE_ENV !== 'production') {
     setupSwagger(app);
   }

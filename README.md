@@ -516,8 +516,8 @@ DB_HOST='<private-socket-directory>' DB_PORT=5432 DB_USERNAME='<fixture-role>' \
 
 ## Phase 5D.1 enrollment persistence
 
-The five tables below support future enrollment. No agent endpoints, approval
-operations, token redemption, device authentication or activation are available.
+The five tables below support enrollment. Phase 5D.2 uses attempts and challenges.
+Approval, token redemption, operational authentication and activation remain deferred.
 An asset can predate enrollment and survive a factory reset. A reported serial,
 installation UUID or unverified public key grants no authority. Reported fields
 stay on the attempt and never overwrite the asset.
@@ -684,14 +684,11 @@ token expiry (including the permanent ceiling). Pauses never extend deadlines.
   Counts require no mutable counter or cleanup worker. GET never changes history.
   Revocation immediately invalidates reservations without deleting attempts.
 
-### Future transaction requirements
+### Enrollment transaction requirements
 
-**5D.2** must materialize stale pending states under lock before replacement,
-bind challenge proof to request, purpose, registered key and verification
-context, and atomically consume an unexpired challenge once. Validate canonical
-ECDSA P-256 public keys and signatures. Never collect private keys. Enforce
-idempotency, eligibility and reservation acquisition under contention.
-Coordinate cancellation with revocation transactionally.
+**5D.2** rechecks live policy under lock and resolves stale attempts when a
+replacement is submitted. Revocation invalidates the authorization immediately.
+See [agent enrollment](#phase-5d2-agent-enrollment) for the protocol.
 
 **5D.3** must enforce approval authority and separation of duties. Coordinate
 tenant eligibility, locked settings, token restrictions, existing reservations,
@@ -739,4 +736,234 @@ SELECT (SELECT count(*) FROM device_enrollment_requests) AS requests,
        (SELECT count(*) FROM device_enrollments) AS enrollments,
        (SELECT count(*) FROM device_credentials) AS credentials,
        (SELECT count(*) FROM device_ownership_claims) AS claims;
+```
+
+## Phase 5D.2 agent enrollment
+
+A manually reviewed attempt for a pre-registered, device-bound installation
+stops at **PENDING_APPROVAL**. The device remains PENDING_ENROLLMENT. The server
+creates no assets, enrollments, credentials or claims and leaves firstEnrolledAt,
+lastSeenAt and usedCount unchanged. Automatic finalization and unbound asset
+resolution are deferred to 5D.3. Ineligible paths fail before request creation.
+
+### Local configuration and simulation
+
+Use an isolated, already migrated Phase 5D.1 environment with an existing
+authorized test operator. No migration, permission sync or environment file
+edit is required for this milestone. The API defaults to
+`AGENT_ENROLLMENT_ENABLED=false`. Disabled routes return 404 and are omitted
+from Swagger paths. The CLI retains its prior environment requirements.
+
+For a local development shell with the usual project configuration, run
+
+```bash
+export AGENT_ENROLLMENT_ENABLED=true
+export ENROLLMENT_JWT_SECRET="$(openssl rand -hex 32)"
+export ENROLLMENT_JWT_ISSUER=mdm-agent-enrollment
+export ENROLLMENT_JWT_AUDIENCE=mdm-enrollment
+npm run start:dev
+```
+
+The signing key must be 32 independent random bytes encoded as 64 hex
+characters. Use a stable, separately managed test key for server restart tests.
+Changing it invalidates sessions. Issuer and audience default to the values
+above and must differ from their human counterparts. Use a distinct audience
+per environment. Keep the service on a trusted local network.
+
+In a second Bash shell use an isolated tenant and a fresh pending asset with
+serial SIM001. Set DEVICE_ID to an existing eligible test asset if already
+registered and omit the registration command. The following example needs
+curl and jq. Disable shell tracing. Never put the secret in a URL.
+
+```bash
+set -eo pipefail
+BASE=http://127.0.0.1:3000/api
+TENANT_ID='<test-tenant-uuid>'
+read -rsp 'Test administrator bearer: ' ADMIN_JWT
+echo
+admin() {
+  printf 'Authorization: Bearer %s\n' "$ADMIN_JWT" |
+    curl -fsS -H @- -H 'X-API-Version: 1' -H "X-Tenant-ID: $TENANT_ID" \
+      -H 'Content-Type: application/json' "$@"
+}
+admin -X PATCH "$BASE/enrollment-settings" \
+  -d '{"enabled":true,"enrollmentMode":"PRE_REGISTERED_ONLY","approvalMode":"MANUAL","requireIndependentApproval":true}' > /dev/null
+DEVICE_ID=$(admin "$BASE/devices" -d '{"name":"Local emulator","serialNumber":"SIM001"}' | jq -er .id)
+admin "$BASE/enrollment-tokens" \
+  -d "$(jq -nc --arg id "$DEVICE_ID" '{name:"Local PoC",deviceId:$id,tokenType:"SINGLE_USE",expiresInMinutes:60}')" |
+  jq -er .token | ENROLLMENT_TEST_SERIAL=SIM001 npm run --silent enrollment:test
+admin "$BASE/enrollment-tokens?deviceId=$DEVICE_ID" |
+  jq '.data[] | {status,usedCount,reservedCount,availableUses}'
+unset ADMIN_JWT
+```
+
+Alternatively, with a separately issued disposable token, run
+`ENROLLMENT_TEST_SERIAL=SIM001 npm run enrollment:test` and enter the token
+at the masked prompt. Each invocation creates a new installation, idempotency
+key and in-memory key pair. The client submits twice, signs a fresh challenge,
+polls, requests SESSION_RENEWAL, signs again and checks status and the unchanged
+deadline. It prints a redacted result. It accepts only loopback origins via
+`ENROLLMENT_TEST_URL` (default http://127.0.0.1:3000) and refuses redirects.
+Exiting loses the private key. Use a fresh eligible authorization for another
+run. An outstanding bound token can block reissuance until revocation or expiry.
+
+### Agent API
+
+Every operation requires `X-API-Version: 1`. POST bodies are uncompressed
+application/json up to 8192 bytes. Responses use Cache-Control no-store.
+Omit X-Tenant-ID and query parameters. Tenant and device come from the
+authorization. The global human guard dispatches four explicit access modes to
+the enrollment guard. Unclassified routes retain the existing denial policy.
+
+| Method and route | Authorization and inputs | Success |
+| --- | --- | --- |
+| POST /api/agent/enrollments | Idempotency-Key UUID header. Body contains enrollmentToken, installationId, publicKey, deviceInfo | 201 new challenge or 200 authorized retry |
+| POST /api/agent/enrollments/:id/challenge | Body contains installationId only. Optional enrollment bearer for renewal | 200 fresh challenge |
+| POST /api/agent/enrollments/:id/verify | Body contains challengeId, challenge and signature from the registered key | 200 status session |
+| GET /api/agent/enrollments/:id/status | Authorization Bearer with the restricted enrollment JWT | 200 current outcome |
+
+Errors use application/problem+json. Expect 400 for malformed input, 401
+for unavailable authorization, proof or session, 403 for prohibited paths,
+404 when disabled, 409 for conflicts or unavailable capacity, 413 for large
+bodies, 429 for throttling and sanitized 500 for unexpected failures.
+
+Submission requires the original 64-character lowercase hexadecimal secret,
+a UUID and a canonical public key. deviceInfo is required. Its optional
+nullable fields are manufacturer, model, serialNumber, androidVersion,
+sdkVersion (positive integer) and agentVersion. Strings are trimmed. Serial
+numbers follow the registry's printable ASCII uppercase convention. A supplied
+conflicting serial fails. When required, both registered and submitted
+serials must be present and match. Observations never establish ownership.
+
+The server looks up the Phase 5C digest, then locks active tenant, settings,
+device, token, relevant request and challenge in order as applicable. It
+revalidates the token digest, device binding, eligibility, effective policy
+and capacity. The tenant settings lock serializes competing writers. Existing
+manual and independent review requirements survive later relaxation.
+
+A retry uses the same secret, key and normalized body. The request fingerprint
+is SHA-256 over a fixed-order JSON array of lowercase installation UUID, key
+fingerprint and normalized observations with missing fields mapped to null.
+The token-scoped retry key alone grants no access. An equivalent retry
+returns a new challenge for the existing request. A changed fingerprint or
+another live attempt for that installation returns 409. Replacement under
+fresh authorization can persist stale EXPIRED or CANCELLED states under lock.
+GET never materializes these states.
+
+### Android signing contract
+
+Use a P-256 EC key, uncompressed point, canonical X.509 SubjectPublicKeyInfo
+DER (91 bytes). Encode all binary fields with unpadded Base64URL. Calculate
+the lowercase SHA-256 hex fingerprint over DER. Keep the private key on the
+installation. The server returns requestId, status, challengeId, challenge,
+signingPayload, purpose, expiresIn and verificationExpiresAt (null after proof).
+
+Decode signingPayload and sign the exact bytes with Java SHA256withECDSA.
+Send the ASN.1 DER signature, 8–72 bytes. Do not double-hash or use raw
+P1363 signatures. The server independently reconstructs UTF-8 bytes from
+these eight lines, separated by one LF, without a trailing LF. This synthetic
+vector uses request, challenge and installation UUIDs in that order.
+
+```text
+MDM-ENROLLMENT-V1
+INITIAL_VERIFICATION
+mdm-enrollment
+00000000-0000-4000-8000-000000000001
+00000000-0000-4000-8000-000000000002
+00000000-0000-4000-8000-000000000003
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+```
+
+Expected SHA-256 of these bytes is
+`494f83d9328f27d961faf25a7752830c431643ddf9d6ef28d33b70d6befed6ce`.
+UUIDs are lowercase. Audience accepts letters, digits, dot, underscore,
+colon and hyphen. The last field encodes 32 random bytes in live challenges.
+Only their SHA-256 digest is stored. The Java test fixture generates a fresh
+synthetic key and signs the vector when Java is installed.
+
+### Proof, reservations and recovery
+
+Initial verification lasts ten minutes. Challenges last up to 60 seconds
+and are capped by the applicable workflow and token deadlines. The server
+selects INITIAL_VERIFICATION before proof, SESSION_RENEWAL for an existing
+verified bearer or ENROLLMENT_RECOVERY for a verified request without a
+bearer. Request and installation UUIDs can solicit a challenge. Only the
+original key can complete proof. No replacement key is accepted.
+
+ECDSA verification precedes locking. Under lock the server rechecks the key,
+request, purpose, tenant, challenge digest and authorization. The conditional
+single-use update checks PostgreSQL clock_timestamp() after waiting for locks.
+Failed eligibility, capacity or audit writes roll it back. Initial proof
+atomically records verification and reserves one use until the earlier of
+24 hours or effective token expiry. Available capacity is max(0, remainingUses
+minus valid reservations). A reserved single-use token stays ACTIVE with
+usedCount 0, reservedCount 1 and availableUses 0. The existing holder can
+recover without another free slot. A pause prevents new allocation and
+preserves valid deadlines.
+
+Verification returns requestId, status, accessToken, tokenType Bearer,
+expiresIn, reservationExpiresAt and pollAfterSeconds. The HS256 JWT has
+type enrollment+jwt, dedicated issuer and audience, request UUID sub,
+installationId, purpose ENROLLMENT_STATUS, jti, iat and exp. It lasts at
+most 900 seconds and ends by the reservation deadline. It grants only bound
+status access and renewal context. There is no refresh token or cookie.
+
+- Lost submission response — retry the identical authorized submission.
+- Expired challenge — request another with the installation UUID.
+- Lost verification response, JWT issuance failure after commit, expired JWT,
+  restart or offline interval — retain request ID, installation UUID and original
+  key. POST /:id/challenge without a bearer, sign and POST /:id/verify.
+  With a current JWT include it on the challenge call for explicit renewal.
+- GET /:id/status with the returned bearer at intervals of at least five
+  seconds. Check paused and reservationExpiresAt. Back off when paused.
+  Stop on EXPIRED, CANCELLED or REJECTED. Revocation yields a generic
+  CANCELLED outcome. Only an existing unexpired session can read terminal
+  outcomes. No notes, management credentials or terminal renewals are available.
+- After request expiry or key loss obtain fresh authorization. A live attempt
+  can require expiry or operator revocation before replacement.
+
+### Abuse controls and audit
+
+Per socket peer per UTC minute the limits are 12 submissions, 20 challenge
+requests, 24 proof attempts including failures and 30 polls. Forwarding
+headers are ignored. The in-process map caps at 10,000 peer/operation pairs.
+A full map rejects new pairs until reset. This single-instance control resets
+on restart, allows bursts at window boundaries and can group clients behind
+NAT or proxies. Plan trusted proxy handling and shared limits before production.
+A separate database check under the request lock permits up to three live,
+unconsumed challenges per purpose, including retries. Issuance never replaces
+another live challenge. Respect Retry-After on 429. Historical challenge
+retention and cleanup remain operational work.
+
+ENROLLMENT_REQUEST_SUBMITTED uses ENROLLMENT_ATTEMPT. The initial
+ENROLLMENT_REQUEST_VERIFIED uses VERIFIED_INSTALLATION. Materialized
+ENROLLMENT_REQUEST_EXPIRED and ENROLLMENT_REQUEST_CANCELLED use SYSTEM.
+All use resource ENROLLMENT_REQUEST, null human actor ID, server correlation
+ID and the mutation transaction. Polling, renewal, retry and recovery omit
+duplicate events. Never log credentials, signatures, raw observations or
+challenge material. Monitor HTTP status counts and latency.
+
+### Read-only enrollment verification in DBeaver
+
+Replace the tenant placeholder. Use the administrative token detail endpoint
+for effective policy and capacity including current settings.
+
+```sql
+SELECT r.id, r.status, r.verified_at, r.reserved_at, r.reservation_expires_at,
+       t.used_count, t.revoked_at, d.status AS device_status,
+       d.first_enrolled_at, d.last_seen_at
+FROM device_enrollment_requests r
+JOIN device_enrollment_tokens t ON (t.id,t.tenant_id)=(r.enrollment_token_id,r.tenant_id)
+JOIN devices d ON (d.id,d.tenant_id)=(r.device_id,r.tenant_id)
+WHERE r.tenant_id = '<tenant-uuid>'
+ORDER BY r.created_at DESC LIMIT 20;
+
+SELECT enrollment_request_id, purpose, expires_at, consumed_at
+FROM device_enrollment_challenges WHERE tenant_id = '<tenant-uuid>'
+ORDER BY created_at DESC LIMIT 20;
+
+SELECT resource_id, action, actor_type, request_id, created_at
+FROM audit_logs WHERE tenant_id = '<tenant-uuid>' AND resource_type='ENROLLMENT_REQUEST'
+ORDER BY created_at DESC LIMIT 20;
 ```

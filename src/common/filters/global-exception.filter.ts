@@ -81,6 +81,10 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       });
     }
 
+    if (status === 429 && !response.hasHeader('Retry-After')) {
+      httpAdapter.setHeader(response, 'Retry-After', '60');
+    }
+
     const problem = {
       title,
       status,

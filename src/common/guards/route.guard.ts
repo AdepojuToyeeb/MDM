@@ -23,6 +23,7 @@ import { Tenant } from '../../entities/tenant.entity.js';
 
 import {
   RouteAccess,
+  isAgentMode,
   ROUTE_ACCESS_KEY,
 } from '../decorators/route.decorator.js';
 
@@ -66,7 +67,7 @@ export class RouteAccessGuard implements CanActivate {
       );
     }
 
-    if (access === RouteAccess.PUBLIC) {
+    if (access === RouteAccess.PUBLIC || isAgentMode(access)) {
       return true;
     }
 

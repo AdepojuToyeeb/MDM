@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import { INestApplication } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { REFRESH_TOKEN_COOKIE_NAME } from './constants/auth.constant.js';
@@ -18,6 +19,15 @@ export function setupSwagger(app: INestApplication): void {
       },
     })
     .addBearerAuth()
+    .addBearerAuth(
+      {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+        description: 'Temporary enrollment status only',
+      },
+      'enrollment',
+    )
     .addCookieAuth(
       REFRESH_TOKEN_COOKIE_NAME,
       undefined,
@@ -28,10 +38,18 @@ export function setupSwagger(app: INestApplication): void {
   SwaggerModule.setup(
     'docs',
     app,
-    () =>
-      SwaggerModule.createDocument(app, config, {
+    () => {
+      const document = SwaggerModule.createDocument(app, config, {
         extraModels: [ErrorDetailDto],
-      }),
+      });
+      if (app.get(ConfigService).get('AGENT_ENROLLMENT_ENABLED') !== true) {
+        for (const path of Object.keys(document.paths)) {
+          if (path.startsWith('/api/agent/enrollments'))
+            delete document.paths[path];
+        }
+      }
+      return document;
+    },
     { jsonDocumentUrl: 'swagger/json' },
   );
 }

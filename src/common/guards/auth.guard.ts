@@ -1,3 +1,4 @@
+import { EnrollmentGuard } from '../../modules/agent-enrollment/enrollment.guard.js';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 
 import type { CanActivate, ExecutionContext } from '@nestjs/common';
@@ -18,6 +19,7 @@ import { SystemRole } from '../../constants/index.js';
 import { AuthSession } from '../../entities/auth-session.entity.js';
 import {
   RouteAccess,
+  isAgentMode,
   ROUTE_ACCESS_KEY,
 } from '../decorators/route.decorator.js';
 import type { AuthenticatedRequest } from '../types/auth.type.js';
@@ -26,6 +28,7 @@ import type { AuthenticatedRequest } from '../types/auth.type.js';
 export class JwtAuthGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
+    private readonly enrollment: EnrollmentGuard,
     private readonly jwtService: JwtService,
 
     @InjectDataSource()
@@ -45,6 +48,7 @@ export class JwtAuthGuard implements CanActivate {
       [context.getHandler(), context.getClass()],
     );
 
+    if (isAgentMode(access)) return this.enrollment.authorize(context, access);
     if (access === RouteAccess.PUBLIC) {
       return true;
     }

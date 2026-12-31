@@ -1,3 +1,4 @@
+import { EnrollmentSecurityModule } from '../agent-enrollment/enrollment-security.module.js';
 import { AuditModule } from '../audit-logs/audit.module.js';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -21,6 +22,7 @@ import { PasswordManagementService } from './services/password-management.servic
 @Module({
   imports: [
     AuditModule,
+    EnrollmentSecurityModule,
     ConfigModule,
     PasswordModule,
     EmailModule,

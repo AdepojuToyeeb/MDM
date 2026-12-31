@@ -5,9 +5,9 @@ import { DataSource } from 'typeorm';
 import { fileURLToPath } from 'node:url';
 
 import { createDatabaseConfig } from '../config/database.config.js';
-import { envValidationSchema } from '../config/env.validation.js';
+import { cliEnvValidationSchema } from '../config/env.validation.js';
 
-const { error, value } = envValidationSchema.validate(
+const { error, value } = cliEnvValidationSchema.validate(
   process.env,
   { allowUnknown: true },
 );
