@@ -162,12 +162,14 @@ describe.skipIf(!isTestDatabase)('device registry', () => {
     const migrationFixture = await createIsolatedDatabase();
     try {
       const source = migrationFixture.source;
+      await source.undoLastMigration(); // Phase 5C depends on devices.
       await source.undoLastMigration();
       expect(
         await source.query("select to_regclass('devices') as table_name"),
       ).toEqual([{ table_name: null }]);
       expect((await source.runMigrations()).map((m) => m.name)).toEqual([
         'CreateDevices1798506691000',
+        'CreateEnrollmentSettingsAndTokens1798509766000',
       ]);
       for (const connection of [source, db]) {
         expect(connection.hasMetadata(Device)).toBe(true);

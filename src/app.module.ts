@@ -19,6 +19,8 @@ import { EmailModule } from './modules/email/email.module.js';
 import { InvitationsModule } from './modules/invitations/invitations.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { AccountsModule } from './modules/accounts/accounts.module.js';
+import { EnrollmentSettingsModule } from './modules/enrollment-settings/enrollment-settings.module.js';
+import { EnrollmentTokensModule } from './modules/enrollment-tokens/enrollment-tokens.module.js';
 import { DevicesModule } from './modules/devices/devices.module.js';
 import { AuditModule } from './modules/audit-logs/audit.module.js';
 
@@ -78,6 +80,8 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     AccountsModule,
     AuditModule,
     DevicesModule,
+    EnrollmentSettingsModule,
+    EnrollmentTokensModule,
   ],
   controllers: [AppController],
   providers: [

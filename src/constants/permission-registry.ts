@@ -1,6 +1,14 @@
 import { PermissionKey } from './permission-key.enum.js';
 
 export const PERMISSION_REGISTRY: Record<PermissionKey, string> = {
+  [PermissionKey.ENROLLMENT_SETTINGS_READ]: 'Read tenant enrollment settings',
+  [PermissionKey.ENROLLMENT_SETTINGS_UPDATE]: 'Configure, enable or pause tenant enrollment',
+  [PermissionKey.ENROLLMENT_TOKENS_CREATE]: 'Issue enrollment tokens',
+  [PermissionKey.ENROLLMENT_TOKENS_CREATE_BULK]: 'Issue multi-use enrollment tokens with creation permission',
+  [PermissionKey.ENROLLMENT_TOKENS_READ]: 'Read enrollment token metadata',
+  [PermissionKey.ENROLLMENT_TOKENS_REVOKE]: 'Revoke individual enrollment tokens',
+  [PermissionKey.ENROLLMENT_TOKENS_REVOKE_ALL]: 'Revoke all outstanding enrollment tokens',
+
   [PermissionKey.DEVICES_CREATE]: 'Register tenant devices',
   [PermissionKey.DEVICES_READ]: 'View registered tenant devices',
   [PermissionKey.DEVICES_UPDATE]: 'Edit registered device information',

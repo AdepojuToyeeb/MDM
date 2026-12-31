@@ -21,7 +21,10 @@ import { PasswordResetToken } from '../src/entities/password-reset-token.entity.
 import { CreatePasswordResetTokens1797724929396 } from '../src/database/migrations/1797724929396-CreatePasswordResetTokens.js';
 import { RenameSystemRole1797724929397 } from '../src/database/migrations/1797724929397-RenameSystemRole.js';
 
+import { TenantEnrollmentSettings } from '../src/entities/tenant-enrollment-settings.entity.js';
+import { DeviceEnrollmentToken } from '../src/entities/device-enrollment-token.entity.js';
 import { Device } from '../src/entities/device.entity.js';
+import { CreateEnrollmentSettingsAndTokens1798509766000 } from '../src/database/migrations/1798509766000-CreateEnrollmentSettingsAndTokens.js';
 import { CreateDevices1798506691000 } from '../src/database/migrations/1798506691000-CreateDevices.js';
 import { AuditLog } from '../src/entities/audit-log.entity.js';
 import { CreateAuditLogs1797729630856 } from '../src/database/migrations/1797729630856-CreateAuditLogs.js';
@@ -49,6 +52,7 @@ export async function createIsolatedDatabase(
   migrations: (new () => MigrationInterface)[] = [
     ...auditMigrations,
     CreateDevices1798506691000,
+    CreateEnrollmentSettingsAndTokens1798509766000,
   ],
 ) {
   if (!isTestDatabase)
@@ -70,6 +74,8 @@ export async function createIsolatedDatabase(
       Invitation,
       AuditLog,
       Device,
+      TenantEnrollmentSettings,
+      DeviceEnrollmentToken,
     ],
     migrations,
   });

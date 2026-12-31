@@ -15,6 +15,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, IsNull, Repository } from 'typeorm';
 import { CreateTenantDto } from './dto/create-tenant.dto.js';
+import { TenantEnrollmentSettings } from '../../entities/tenant-enrollment-settings.entity.js';
 import { Tenant } from '../../entities/tenant.entity.js';
 import { isUniqueViolation } from '../../database/utils/database-error.utils.js';
 import { ErrorCode } from '../../constants/error-codes.js';
@@ -42,6 +43,7 @@ export class TenantsService {
           const tenant = await repository.save(
             repository.create({ name: dto.name, slug: dto.slug }),
           );
+          await manager.insert(TenantEnrollmentSettings, { tenantId: tenant.id });
           await this.auditService.record(manager, {
             tenantId: tenant.id,
             actorId: identity.userId,

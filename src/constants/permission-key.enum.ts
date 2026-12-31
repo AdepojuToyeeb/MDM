@@ -1,4 +1,12 @@
 export enum PermissionKey {
+  ENROLLMENT_SETTINGS_READ = 'enrollment-settings:read',
+  ENROLLMENT_SETTINGS_UPDATE = 'enrollment-settings:update',
+  ENROLLMENT_TOKENS_CREATE = 'enrollment-tokens:create',
+  ENROLLMENT_TOKENS_CREATE_BULK = 'enrollment-tokens:create-bulk',
+  ENROLLMENT_TOKENS_READ = 'enrollment-tokens:read',
+  ENROLLMENT_TOKENS_REVOKE = 'enrollment-tokens:revoke',
+  ENROLLMENT_TOKENS_REVOKE_ALL = 'enrollment-tokens:revoke-all',
+
   DEVICES_CREATE = 'devices:create',
   DEVICES_READ = 'devices:read',
   DEVICES_UPDATE = 'devices:update',
