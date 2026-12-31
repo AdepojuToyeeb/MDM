@@ -12,10 +12,12 @@ import {
   AuditActorType,
   AuditResourceType,
   DeviceStatus,
+  EnrollmentRequestStatus,
   EnrollmentTokenStatus,
 } from '../../constants/index.js';
 import type { TenantAccessContext as Context } from '../../common/types/tenants.type.js';
 import { assertPermission } from '../../common/utils/auth.util.js';
+import { DeviceEnrollmentRequest } from '../../entities/device-enrollment-request.entity.js';
 import { DeviceEnrollmentToken as Token } from '../../entities/device-enrollment-token.entity.js';
 import { getSettings } from '../enrollment-settings/enrollment-policy.js';
 import { Device } from '../../entities/device.entity.js';
@@ -163,15 +165,50 @@ export class EnrollmentTokensService {
       return { ...tokenResponse(row, settings, now), token };
     });
   }
+  // CHECK constraints enforce verification and the 24 hour cap. The response
+  // evaluator discards all reservations when the token itself is terminal.
+  private async reservations(
+    manager: EntityManager,
+    tenantId: string,
+    rows: Token[],
+    now: Date,
+  ) {
+    const counts = new Map<string, number>();
+    if (!rows.length) return counts;
+    const groups = await manager
+      .createQueryBuilder(DeviceEnrollmentRequest, 'request')
+      .select('request.enrollmentTokenId', 'id')
+      .addSelect('COUNT(*)', 'count')
+      .where('request.tenantId = :tenantId', { tenantId })
+      .andWhere('request.enrollmentTokenId IN (:...ids)', {
+        ids: rows.map((row) => row.id),
+      })
+      .andWhere('request.status = :state', {
+        state: EnrollmentRequestStatus.PENDING_APPROVAL,
+      })
+      .andWhere(
+        'request.reservedAt <= :now AND request.reservationExpiresAt > :now',
+        { now },
+      )
+      .groupBy('request.enrollmentTokenId')
+      .getRawMany<{ id: string; count: string }>();
+    for (const group of groups) counts.set(group.id, Number(group.count));
+    return counts;
+  }
   read(context: Context, id: string) {
     assertPermission(context, PermissionKey.ENROLLMENT_TOKENS_READ);
-    return this.db.transaction('REPEATABLE READ', async (manager) =>
-      tokenResponse(
-        await this.lookup(manager, context, id),
-        await getSettings(manager, context.tenantId),
-        new Date(),
-      ),
-    );
+    return this.db.transaction('REPEATABLE READ', async (manager) => {
+      const row = await this.lookup(manager, context, id);
+      const settings = await getSettings(manager, context.tenantId);
+      const now = new Date();
+      const counts = await this.reservations(
+        manager,
+        context.tenantId,
+        [row],
+        now,
+      );
+      return tokenResponse(row, settings, now, counts.get(row.id));
+    });
   }
   list(context: Context, dto: ListEnrollmentTokensDto) {
     assertPermission(context, PermissionKey.ENROLLMENT_TOKENS_READ);
@@ -208,8 +245,16 @@ export class EnrollmentTokensService {
         .skip((dto.page - 1) * dto.limit)
         .take(dto.limit)
         .getManyAndCount();
+      const counts = await this.reservations(
+        manager,
+        context.tenantId,
+        rows,
+        now,
+      );
       return {
-        data: rows.map((row) => tokenResponse(row, settings, now)),
+        data: rows.map((row) =>
+          tokenResponse(row, settings, now, counts.get(row.id)),
+        ),
         total,
         page: dto.page,
         limit: dto.limit,

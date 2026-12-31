@@ -513,3 +513,230 @@ npm test
 DB_HOST='<private-socket-directory>' DB_PORT=5432 DB_USERNAME='<fixture-role>' \
   DB_PASSWORD='<fixture-password>' DB_DATABASE=enrollment_test NODE_ENV=test npm run test:e2e
 ```
+
+## Phase 5D.1 enrollment persistence
+
+The five tables below support future enrollment. No agent endpoints, approval
+operations, token redemption, device authentication or activation are available.
+An asset can predate enrollment and survive a factory reset. A reported serial,
+installation UUID or unverified public key grants no authority. Reported fields
+stay on the attempt and never overwrite the asset.
+
+### Administrative API changes
+
+GET and PATCH /api/enrollment-settings expose `requireIndependentApproval`
+(default false). For example, PATCH
+`{"approvalMode":"MANUAL","requireIndependentApproval":true}`.
+Validation uses the merged policy. Explicit null or true combined with AUTOMATIC
+returns 400. A no-op preserves updatedAt. Settings changes and token creation
+record the flag in existing transactional audits. Grants remain unchanged.
+
+Token create, list and detail return the original `requireIndependentApproval`,
+`effectiveRequireIndependentApproval` (issued OR current), `reservedCount` and
+`availableUses`. True forces effective MANUAL review. Issuance inherits the
+setting without a client override. Relaxation preserves a stricter snapshot.
+At submission preserve the effective requirement on the request. Future review
+must recheck it alongside current restrictions and exclude the token creator
+even if that person is a system administrator. Only creation returns the secret.
+
+### Database schema and relationships
+
+[Migration and exact DDL](src/database/migrations/1798729452000-CreateDeviceEnrollmentFoundation.ts)
+and [enum values and TTLs](src/constants/enrollment-foundation.ts).
+Both tenant_enrollment_settings and device_enrollment_tokens gain
+`require_independent_approval boolean NOT NULL DEFAULT false` with a manual-only
+check when true. Tokens also gain UNIQUE (id, tenant_id) for scoped references.
+
+Every new table has a generated UUID primary key `id`, required UUID `tenant_id`
+and `created_at timestamptz DEFAULT now()`. All except challenges also have
+`updated_at timestamptz DEFAULT now()`. These timestamps are required.
+Additional columns follow. A trailing ? means nullable, ts means timestamptz,
+vN means varchar(N), and * marks values excluded from ordinary ORM selection.
+
+```text
+device_enrollment_requests
+  enrollment_token_id uuid, device_id uuid?, installation_id uuid, idempotency_key uuid
+  request_fingerprint v64, public_key text*, public_key_fingerprint v64
+  key_algorithm device_key_algorithm, manufacturer v100?, model v150?, serial_number v150?
+  android_version v30?, sdk_version integer?, agent_version v50?
+  status enrollment_request_status = PENDING_VERIFICATION
+  approval_mode enrollment_approval_mode, require_independent_approval boolean = false
+  verified_at ts?, verification_expires_at ts, reserved_at ts?, reservation_expires_at ts?
+  reviewed_by uuid?, reviewed_at ts?, rejection_reason enrollment_rejection_reason?
+  rejection_notes text?, cancellation_reason v100?, completed_at ts?
+
+device_enrollment_challenges
+  enrollment_request_id uuid, challenge_hash v64*, purpose enrollment_challenge_purpose
+  expires_at ts, consumed_at ts?
+
+device_enrollments
+  device_id uuid, enrollment_request_id uuid, installation_id uuid
+  status device_enrollment_status = ACTIVE, enrolled_at ts = now()
+  revoked_at ts?, revoked_by uuid?, revocation_reason device_enrollment_revocation_reason?
+
+device_credentials
+  enrollment_id uuid, public_key text*, public_key_fingerprint v64
+  algorithm device_key_algorithm, status device_credential_status = ACTIVE
+  issued_at ts = now(), expires_at ts?, last_used_at ts?
+  revoked_at ts?, revoked_by uuid?, revocation_reason device_credential_revocation_reason?
+
+device_ownership_claims
+  device_id uuid, identifier_type device_identifier_type, identifier_digest v64*
+  digest_key_version integer, verification_level ownership_verification_level
+  status device_ownership_claim_status = ACTIVE, claimed_at ts = now()
+  released_at ts?, released_by uuid?
+```
+
+```mermaid
+erDiagram
+  tenants ||--|| tenant_enrollment_settings : configures
+  tenants ||--o{ device_enrollment_tokens : authorizes
+  tenants ||--o{ devices : registers
+  device_enrollment_tokens ||--o{ device_enrollment_requests : scopes
+  devices o|--o{ device_enrollment_requests : resolves
+  device_enrollment_requests ||--o{ device_enrollment_challenges : receives
+  device_enrollment_requests ||--o| device_enrollments : yields
+  devices ||--o{ device_enrollments : retains
+  device_enrollments ||--o{ device_credentials : rotates
+  devices ||--o{ device_ownership_claims : records
+```
+
+All five tenant IDs reference tenants. Device, token, challenge-to-request and
+credential-to-enrollment references include tenant_id, supported by unique
+(id, tenant_id) pairs. Each enrollment references the unique request tuple
+(id, tenant_id, device_id, installation_id). This binds identity. The service
+must still verify completion. Review, revocation and release actors reference
+users directly so a system administrator needs no membership. Foreign keys
+restrict deletion and use NO ACTION on update. Scalar IDs with lazy TypeORM
+foreign key targets avoid eager loading, circular ESM relations and cascades.
+
+### Database constraints and index rationale
+
+- Requests are unique per (enrollment_token_id, idempotency_key). On replay,
+  reauthorize and compare the request fingerprint before returning any result.
+  A different fingerprint signals conflict. The key alone grants no access.
+  A partial unique (tenant_id, installation_id) covers both pending states.
+  It also supports current installation lookup. No time function enters its predicate.
+- Request history indexes support tenant, status and device pages by creation
+  time with ID tie-breaking. Two partial deadline indexes find pending work
+  per tenant. A separate token and reservation expiry index serves page counts.
+  The tenant fingerprint index finds related attempts without reserving keys.
+- Fingerprints and digests require 64 lowercase hex characters. Public keys
+  require non-whitespace text. SDK versions must be positive and reported
+  serials follow the trimmed uppercase printable ASCII device convention.
+  Verification must occur from creation until strictly before its deadline.
+  Reservation times must be paired, start after or at verification and end
+  within 24 hours. Pending verification has no proof timestamp. Pending
+  approval requires verification, a reservation and MANUAL mode. Independent
+  approval requires MANUAL. Review actor and time must agree and follow proof.
+  Completion requires proof, resolved asset, completion time and review for
+  manual mode. Rejection requires review and reason, with meaningful notes
+  for OTHER. Cancellation reasons are confined to cancelled attempts.
+- Challenge hashes are unique. Expiry follows creation and consumption falls
+  within [creation, expiry). Request history and expiry indexes support
+  retrieval and eventual cleanup. Raw challenges have no storage column.
+- Each request permits at most one enrollment. Partial unique indexes allow
+  one ACTIVE enrollment per device and per tenant installation. Tenant and
+  device time indexes preserve ordered history across re-enrollment.
+- Each enrollment permits one ACTIVE credential. An active fingerprint is
+  globally unique to prevent simultaneous key binding. Revoke before rotation.
+  Revocation frees the fingerprint at database level. Future policy must
+  separately decide whether a compromised key can ever return. The partial
+  index supports active key lookup and the enrollment index orders key history.
+  Credential expiry must follow issue and last use cannot precede issue.
+  Both credentials and enrollments require reason and time on revocation,
+  never before issue or enrollment. System revocation may omit the actor.
+  ACTIVE rows cannot contain revocation metadata.
+- Claims require a positive key version. ACTIVE rows have no release details.
+  RELEASED rows require a release time at or after claim. An active evidence
+  tuple (device, type, key version, digest) is unique per device. Tenant and
+  device indexes order history. The internal type/version/digest index supports
+  future conflict checks across tenants. Self-reports cannot reserve a serial
+  globally or override verified ownership. Missing evidence remains absent.
+
+### Application lifecycle and capacity
+
+| Stored state | Permitted next states |
+| --- | --- |
+| PENDING_VERIFICATION | PENDING_APPROVAL, COMPLETED, EXPIRED, CANCELLED |
+| PENDING_APPROVAL | COMPLETED, REJECTED, EXPIRED, CANCELLED |
+| COMPLETED, REJECTED, EXPIRED, CANCELLED | None |
+
+The direct completion path is for automatic approval. This matrix checks
+transitions only. A new attempt requires fresh authorization. Challenge TTL
+is 60 seconds and verification lifetime is 10 minutes. UTC deadlines are inclusive
+for expiry. Verification expires at verification_expires_at. Approval expires
+at the earliest of reservation_expires_at, reserved_at + 24 hours and effective
+token expiry (including the permanent ceiling). Pauses never extend deadlines.
+
+- usedCount records completed enrollments. remainingUses retains the existing
+  max(0, effectiveMaxUses − usedCount) semantics with zero on permanent exhaustion.
+- reservedCount counts verified PENDING_APPROVAL rows whose reservation has
+  started and remains live on an ACTIVE token. All other states contribute zero.
+  availableUses = max(0, remainingUses − reservedCount). Terminal tokens always
+  report zero reservations and zero available uses.
+- A pause preserves live reservations and numerical capacity while isUsable
+  is false. A fully reserved token can remain ACTIVE with CAPACITY_RESERVED.
+  A valid final holder must be able to complete after revalidation even when
+  no capacity exists for additional reservations.
+- A single grouped query per nonempty token page or detail uses the same
+  tenant, evaluation instant and repeatable-read transaction as the token read.
+  Counts require no mutable counter or cleanup worker. GET never changes history.
+  Revocation immediately invalidates reservations without deleting attempts.
+
+### Future transaction requirements
+
+**5D.2** must materialize stale pending states under lock before replacement,
+bind challenge proof to request, purpose, registered key and verification
+context, and atomically consume an unexpired challenge once. Validate canonical
+ECDSA P-256 public keys and signatures. Never collect private keys. Enforce
+idempotency, eligibility and reservation acquisition under contention.
+Coordinate cancellation with revocation transactionally.
+
+**5D.3** must enforce approval authority and separation of duties. Coordinate
+tenant eligibility, locked settings, token restrictions, existing reservations,
+device eligibility, ownership evidence, request finalization, credential
+registration, activation, token consumption and audit atomically for every
+completion path. A tenant lock cannot serialize competing global hardware
+claims. Use a shared concurrency boundary across tenants and a server-controlled
+versioned keyed digest with a rotation strategy. No digest generation or
+cross-tenant search API exists here. **5D.4** covers recovery and end-to-end
+concurrency, including reservation and consumption races.
+
+### Migration and read-only DBeaver checks
+
+Confirm the target connection and backup before manual deployment. Run the
+following against the intended environment before starting the updated app.
+No permission synchronization is needed for this change.
+
+```bash
+npm run migration:show
+npm run migration:run
+npm run migration:show
+```
+
+Existing rows inherit false. The migration leaves hashes, counters, expiry
+ceilings, revocations, IAM, audit and device records intact and creates no
+attempts. **Rollback drops all five tables, their history and both independent
+approval flags.** Only when this migration is latest and that loss is acceptable,
+run `npm run migration:revert`. Reapply with `npm run migration:run`.
+
+```sql
+SELECT current_database(), current_schema(), version();
+SELECT name FROM migrations ORDER BY timestamp DESC LIMIT 3;
+SELECT table_name, column_default, is_nullable FROM information_schema.columns
+WHERE table_schema = 'public' AND column_name = 'require_independent_approval';
+SELECT conrelid::regclass AS relation, conname, pg_get_constraintdef(oid)
+FROM pg_constraint WHERE conrelid IN (
+  'device_enrollment_requests'::regclass, 'device_enrollment_challenges'::regclass,
+  'device_enrollments'::regclass, 'device_credentials'::regclass,
+  'device_ownership_claims'::regclass
+) ORDER BY 1, 2;
+SELECT tablename, indexname, indexdef FROM pg_indexes
+WHERE schemaname = 'public' AND tablename LIKE 'device_%' ORDER BY 1, 2;
+SELECT (SELECT count(*) FROM device_enrollment_requests) AS requests,
+       (SELECT count(*) FROM device_enrollment_challenges) AS challenges,
+       (SELECT count(*) FROM device_enrollments) AS enrollments,
+       (SELECT count(*) FROM device_credentials) AS credentials,
+       (SELECT count(*) FROM device_ownership_claims) AS claims;
+```

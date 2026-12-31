@@ -22,6 +22,12 @@ import { CreatePasswordResetTokens1797724929396 } from '../src/database/migratio
 import { RenameSystemRole1797724929397 } from '../src/database/migrations/1797724929397-RenameSystemRole.js';
 
 import { TenantEnrollmentSettings } from '../src/entities/tenant-enrollment-settings.entity.js';
+import { DeviceEnrollmentRequest } from '../src/entities/device-enrollment-request.entity.js';
+import { DeviceEnrollmentChallenge } from '../src/entities/device-enrollment-challenge.entity.js';
+import { DeviceEnrollment } from '../src/entities/device-enrollment.entity.js';
+import { DeviceCredential } from '../src/entities/device-credential.entity.js';
+import { DeviceOwnershipClaim } from '../src/entities/device-ownership-claim.entity.js';
+import { CreateDeviceEnrollmentFoundation1798729452000 } from '../src/database/migrations/1798729452000-CreateDeviceEnrollmentFoundation.js';
 import { DeviceEnrollmentToken } from '../src/entities/device-enrollment-token.entity.js';
 import { Device } from '../src/entities/device.entity.js';
 import { CreateEnrollmentSettingsAndTokens1798509766000 } from '../src/database/migrations/1798509766000-CreateEnrollmentSettingsAndTokens.js';
@@ -53,6 +59,7 @@ export async function createIsolatedDatabase(
     ...auditMigrations,
     CreateDevices1798506691000,
     CreateEnrollmentSettingsAndTokens1798509766000,
+    CreateDeviceEnrollmentFoundation1798729452000,
   ],
 ) {
   if (!isTestDatabase)
@@ -76,6 +83,11 @@ export async function createIsolatedDatabase(
       Device,
       TenantEnrollmentSettings,
       DeviceEnrollmentToken,
+      DeviceEnrollmentRequest,
+      DeviceEnrollmentChallenge,
+      DeviceEnrollment,
+      DeviceCredential,
+      DeviceOwnershipClaim,
     ],
     migrations,
   });

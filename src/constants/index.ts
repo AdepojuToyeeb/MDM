@@ -37,6 +37,7 @@ export enum InvitationStatus {
 }
 
 export * from './enrollment.js';
+export * from './enrollment-foundation.js';
 export * from './device.enum.js';
 export * from './permission-key.enum.js';
 export * from './audit-action.enum.js';

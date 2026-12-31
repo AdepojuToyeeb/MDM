@@ -28,6 +28,7 @@ const settings = {
   enabled: true,
   approvalMode: Approval.MANUAL,
   enrollmentMode: Mode.PRE_REGISTERED_ONLY,
+  requireIndependentApproval: false,
   requireSerialNumber: false,
   defaultTokenTtlMinutes: 1440,
   maxTokenTtlMinutes: 10080,
@@ -54,6 +55,7 @@ const row = {
   exhaustedAt: null,
   approvalMode: Approval.MANUAL,
   enrollmentMode: Mode.HYBRID,
+  requireIndependentApproval: false,
   requireSerialNumber: false,
 } satisfies DeviceEnrollmentToken;
 const now = new Date(60000);
@@ -221,4 +223,58 @@ it('preserves terminal states and evaluates exact time boundaries', () => {
       now,
     ).effectivePaths,
   ).toEqual(['EXISTING_ASSET']);
+});
+
+it('retains the stricter independent approval requirement and projects safe capacity', () => {
+  const strict = { ...settings, requireIndependentApproval: true };
+  const relaxed = { ...settings, approvalMode: Approval.AUTOMATIC };
+  const snapshot = resolveIssuance(strict, { name: 'test' });
+  expect(snapshot.requireIndependentApproval).toBe(true);
+  expect(() =>
+    resolveIssuance(strict, { name: 'test', approvalMode: Approval.AUTOMATIC }),
+  ).toThrow();
+  expect(() =>
+    proposeSettings(relaxed, { requireIndependentApproval: true }),
+  ).toThrow();
+  expect(
+    proposeSettings(strict, { requireIndependentApproval: true }).changed,
+  ).toEqual([]);
+  expect(
+    proposeSettings(relaxed, {
+      approvalMode: Approval.MANUAL,
+      requireIndependentApproval: true,
+    }).changed,
+  ).toContain('requireIndependentApproval');
+  expect(
+    validateSync(
+      plainToInstance(UpdateEnrollmentSettingsDto, {
+        requireIndependentApproval: null,
+      }),
+    ),
+  ).not.toHaveLength(0);
+  for (const response of [
+    tokenResponse(
+      {
+        ...row,
+        requireIndependentApproval: snapshot.requireIndependentApproval,
+      },
+      relaxed,
+      now,
+      2,
+    ),
+    tokenResponse({ ...row, approvalMode: Approval.AUTOMATIC }, strict, now, 2),
+  ]) {
+    expect(response).toMatchObject({
+      remainingUses: 4,
+      reservedCount: 2,
+      availableUses: 2,
+      effectiveRequireIndependentApproval: true,
+      effectiveApprovalMode: 'MANUAL',
+    });
+    for (const field of ['token', 'tokenHash', 'publicKey', 'identifierDigest'])
+      expect(response).not.toHaveProperty(field);
+  }
+  expect(
+    tokenResponse({ ...row, expiryCeiling: now }, settings, now, 1),
+  ).toMatchObject({ reservedCount: 0, availableUses: 0, status: 'EXPIRED' });
 });

@@ -37,6 +37,15 @@ export class UpdateEnrollmentSettingsDto {
   requireSerialNumber?: boolean;
 
   @ApiPropertyOptional({
+    type: Boolean,
+    description:
+      'Requires MANUAL approval by someone other than the token creator, including for system administrators.',
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean()
+  requireIndependentApproval?: boolean;
+
+  @ApiPropertyOptional({
     type: 'integer',
     minimum: MIN_TOKEN_TTL_MINUTES,
     maximum: MAX_TOKEN_TTL_MINUTES,

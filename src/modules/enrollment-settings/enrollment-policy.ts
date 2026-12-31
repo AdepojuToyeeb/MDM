@@ -7,6 +7,7 @@ import { TenantEnrollmentSettings } from '../../entities/tenant-enrollment-setti
 import { lockActiveTenant } from '../../database/utils/active-tenant.js';
 import { ErrorCode } from '../../constants/error-codes.js';
 import {
+  EnrollmentApprovalMode,
   MAX_TOKEN_TTL_MINUTES,
   MIN_TOKEN_TTL_MINUTES,
   MAX_TOKEN_USES,
@@ -34,6 +35,7 @@ const fields = [
   'enabled',
   'enrollmentMode',
   'approvalMode',
+  'requireIndependentApproval',
   'requireSerialNumber',
   'defaultTokenTtlMinutes',
   'maxTokenTtlMinutes',
@@ -51,6 +53,8 @@ export function proposeSettings(
       code: ErrorCode.NO_FIELDS_TO_UPDATE,
       message: 'No fields to update',
     });
+  if (patch.requireIndependentApproval !== undefined)
+    next.requireIndependentApproval = patch.requireIndependentApproval;
   if (patch.enabled !== undefined) next.enabled = patch.enabled;
   if (patch.enrollmentMode !== undefined)
     next.enrollmentMode = patch.enrollmentMode;
@@ -64,6 +68,14 @@ export function proposeSettings(
   if (patch.defaultTokenUses !== undefined)
     next.defaultTokenUses = patch.defaultTokenUses;
   if (patch.maxTokenUses !== undefined) next.maxTokenUses = patch.maxTokenUses;
+  if (
+    next.requireIndependentApproval &&
+    next.approvalMode !== EnrollmentApprovalMode.MANUAL
+  )
+    throw new BadRequestException({
+      code: 'ENROLLMENT_SETTINGS_INVALID',
+      message: 'Independent approval requires manual approval',
+    });
   const valid = (value: number, max: number, min: number, ceiling: number) =>
     Number.isInteger(value) &&
     Number.isInteger(max) &&

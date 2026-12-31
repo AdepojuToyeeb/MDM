@@ -11,6 +11,8 @@ export class EnrollmentSettingsResponseDto {
   enrollmentMode!: EnrollmentMode;
   @ApiProperty({ enum: EnrollmentApprovalMode, default: 'MANUAL' })
   approvalMode!: EnrollmentApprovalMode;
+  @ApiProperty({ type: Boolean, default: false })
+  requireIndependentApproval!: boolean;
   @ApiProperty({ type: Boolean, default: false }) requireSerialNumber!: boolean;
   @ApiProperty({ type: 'integer', default: 1440 })
   defaultTokenTtlMinutes!: number;
@@ -28,6 +30,7 @@ export function settingsResponse(
     enabled: row.enabled,
     enrollmentMode: row.enrollmentMode,
     approvalMode: row.approvalMode,
+    requireIndependentApproval: row.requireIndependentApproval,
     requireSerialNumber: row.requireSerialNumber,
     defaultTokenTtlMinutes: row.defaultTokenTtlMinutes,
     maxTokenTtlMinutes: row.maxTokenTtlMinutes,

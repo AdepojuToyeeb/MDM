@@ -18,6 +18,11 @@ import { Tenant } from './tenant.entity.js';
 import { Device } from './device.entity.js';
 import { User } from './user.entity.js';
 
+@Check(
+  'chk_device_enrollment_tokens_independent',
+  "NOT require_independent_approval OR approval_mode='MANUAL'",
+)
+@Unique('uq_device_enrollment_tokens_id_tenant', ['id', 'tenantId'])
 @Entity('device_enrollment_tokens')
 @Check(
   'chk_device_enrollment_tokens_name',
@@ -120,6 +125,13 @@ export class DeviceEnrollmentToken {
 
   @Column({ name: 'require_serial_number', type: 'boolean' })
   requireSerialNumber!: boolean;
+
+  @Column({
+    name: 'require_independent_approval',
+    type: 'boolean',
+    default: false,
+  })
+  requireIndependentApproval!: boolean;
 
   @Column({ name: 'max_uses', type: 'integer' })
   maxUses!: number;

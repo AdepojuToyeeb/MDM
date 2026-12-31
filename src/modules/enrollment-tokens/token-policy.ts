@@ -80,6 +80,7 @@ export function resolveIssuance(
     ttl,
     approvalMode,
     enrollmentMode: settings.enrollmentMode,
+    requireIndependentApproval: settings.requireIndependentApproval,
     requireSerialNumber: settings.requireSerialNumber,
   };
 }
@@ -103,8 +104,10 @@ export function evaluateToken(
       paths[settings.enrollmentMode].has(path) &&
       (!row.deviceId || path === Path.EXISTING_ASSET),
   );
+  const effectiveRequireIndependentApproval =
+    row.requireIndependentApproval || settings.requireIndependentApproval;
   const effectiveApprovalMode =
-    row.approvalMode === Approval.MANUAL
+    effectiveRequireIndependentApproval || row.approvalMode === Approval.MANUAL
       ? Approval.MANUAL
       : settings.approvalMode;
   const effectiveRequireSerialNumber =
@@ -141,6 +144,7 @@ export function evaluateToken(
     effectiveMaxUses,
     effectiveExpiresAt,
     effectiveApprovalMode,
+    effectiveRequireIndependentApproval,
     effectiveRequireSerialNumber,
     effectivePaths,
     remainingUses: exhausted

@@ -26,6 +26,7 @@ const settings = {
   maxTokenTtlMinutes: 120,
   enrollmentMode: EnrollmentMode.HYBRID,
   approvalMode: EnrollmentApprovalMode.MANUAL,
+  requireIndependentApproval: false,
   requireSerialNumber: false,
 };
 async function fixture() {

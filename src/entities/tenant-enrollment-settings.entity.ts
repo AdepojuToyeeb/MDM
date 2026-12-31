@@ -13,6 +13,10 @@ import {
 } from '../constants/enrollment.js';
 import { Tenant } from './tenant.entity.js';
 
+@Check(
+  'chk_tenant_enrollment_settings_independent',
+  "NOT require_independent_approval OR approval_mode='MANUAL'",
+)
 @Entity('tenant_enrollment_settings')
 @Check(
   'chk_tenant_enrollment_settings_ttl',
@@ -54,6 +58,13 @@ export class TenantEnrollmentSettings {
 
   @Column({ name: 'require_serial_number', type: 'boolean', default: false })
   requireSerialNumber!: boolean;
+
+  @Column({
+    name: 'require_independent_approval',
+    type: 'boolean',
+    default: false,
+  })
+  requireIndependentApproval!: boolean;
 
   @Column({ name: 'default_token_ttl_minutes', type: 'integer', default: 1440 })
   defaultTokenTtlMinutes!: number;

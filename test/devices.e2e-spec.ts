@@ -162,6 +162,7 @@ describe.skipIf(!isTestDatabase)('device registry', () => {
     const migrationFixture = await createIsolatedDatabase();
     try {
       const source = migrationFixture.source;
+      await source.undoLastMigration(); // Enrollment history depends on tokens.
       await source.undoLastMigration(); // Phase 5C depends on devices.
       await source.undoLastMigration();
       expect(
@@ -170,6 +171,7 @@ describe.skipIf(!isTestDatabase)('device registry', () => {
       expect((await source.runMigrations()).map((m) => m.name)).toEqual([
         'CreateDevices1798506691000',
         'CreateEnrollmentSettingsAndTokens1798509766000',
+        'CreateDeviceEnrollmentFoundation1798729452000',
       ]);
       for (const connection of [source, db]) {
         expect(connection.hasMetadata(Device)).toBe(true);
@@ -191,6 +193,9 @@ import {Device} from './src/entities/device.entity.ts';
 if(db.options.database !== process.env.FIXTURE_NAME)throw Error('Unexpected CLI target');
 await db.initialize();
 try{
+for(const table of ['device_enrollment_requests','device_enrollment_challenges','device_enrollments','device_credentials','device_ownership_claims']){
+ if(!db.hasMetadata(table))throw Error('Missing CLI entity '+table);
+}
 if(!db.hasMetadata(Device)||await db.showMigrations()||(await db.driver.createSchemaBuilder().log()).upQueries.length)throw Error('CLI schema mismatch');
 }finally{await db.destroy()}
 `,

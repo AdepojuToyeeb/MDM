@@ -128,6 +128,14 @@ describe.skipIf(!isTestDatabase)('enrollment administration', () => {
     );
     await app.init();
     db = app.get(DataSource);
+    for (const table of [
+      'device_enrollment_requests',
+      'device_enrollment_challenges',
+      'device_enrollments',
+      'device_credentials',
+      'device_ownership_claims',
+    ])
+      expect(db.hasMetadata(table), table).toBe(true);
     expect(db.options.database).toBe(name);
     await db
       .getRepository(Permission)
@@ -148,6 +156,7 @@ describe.skipIf(!isTestDatabase)('enrollment administration', () => {
     const legacy = await createIsolatedDatabase();
     try {
       const source = legacy.source;
+      await source.undoLastMigration();
       await source.undoLastMigration();
       const tenants = await source.getRepository(Tenant).save(
         ['active', 'suspended', 'removed'].map((name) => ({
@@ -187,7 +196,10 @@ describe.skipIf(!isTestDatabase)('enrollment administration', () => {
         expect(await source.getRepository(User).existsBy({ id: user.id })).toBe(
           true,
         );
-        if (!i) await source.undoLastMigration();
+        if (!i) {
+          await source.undoLastMigration();
+          await source.undoLastMigration();
+        }
       }
     } finally {
       await legacy.close();
@@ -206,12 +218,14 @@ describe.skipIf(!isTestDatabase)('enrollment administration', () => {
       approvalMode: 'MANUAL',
       enrollmentMode: 'PRE_REGISTERED_ONLY',
       requireSerialNumber: false,
+      requireIndependentApproval: false,
     });
     await issue().expect(409);
     await patch({ enabled: false }).expect(200, current);
     for (const invalid of [
       {},
       { enabled: null },
+      { requireIndependentApproval: null },
       { enabled: 'true' },
       { defaultTokenUses: 1.5 },
       { defaultTokenUses: '2' },
@@ -344,6 +358,17 @@ describe.skipIf(!isTestDatabase)('enrollment administration', () => {
     expect(listed.body.data).toEqual([found.body]);
     const spec = (await request(app.getHttpServer()).get('/swagger/json')).body;
     const schemas = spec.components.schemas;
+    expect(
+      schemas.UpdateEnrollmentSettingsDto.properties.requireIndependentApproval
+        .type,
+    ).toBe('boolean');
+    expect(
+      Object.keys(spec.paths)
+        .filter((path) => path.includes('enrollment'))
+        .sort(),
+    ).toEqual(
+      [config, tokens, all, tokens + '/{id}', tokens + '/{id}/revoke'].sort(),
+    );
     for (const [url, method, response] of [
       [config, 'get', await api('get', config)],
       [config, 'patch', enabled],
@@ -370,6 +395,131 @@ describe.skipIf(!isTestDatabase)('enrollment administration', () => {
       expect('token' in model.properties).toBe(response === created);
     }
     await issue({ deviceId: asset.id }).expect(201);
+  });
+  it('audits coordinated independent approval and preserves stricter snapshots', async () => {
+    const relaxed = {
+      enabled: true,
+      approvalMode: 'AUTOMATIC',
+      requireIndependentApproval: false,
+    };
+    await patch(relaxed).expect(200);
+    const original = (await issue().expect(201)).body;
+    await patch({ requireIndependentApproval: true }).expect(400);
+    const strict = { requireIndependentApproval: true, approvalMode: 'MANUAL' };
+    const updated = await patch(strict).expect(200);
+    await patch(strict).expect(200, updated.body);
+    await patch({ approvalMode: 'AUTOMATIC' }).expect(400);
+    await issue({ requireIndependentApproval: false }).expect(400);
+    expect((await detail(original.id)).body).toMatchObject({
+      requireIndependentApproval: false,
+      effectiveRequireIndependentApproval: true,
+      effectiveApprovalMode: 'MANUAL',
+    });
+    const locked = (await issue().expect(201)).body;
+    expect(locked.requireIndependentApproval).toBe(true);
+    const audit = await events();
+    expect(
+      audit.filter(
+        (e) =>
+          e.metadata.after &&
+          Object.hasOwn(e.metadata.after, 'requireIndependentApproval'),
+      ),
+    ).toMatchObject([
+      {
+        metadata: {
+          before: { requireIndependentApproval: false },
+          after: { requireIndependentApproval: true },
+        },
+      },
+    ]);
+    expect(
+      audit.find((e) => e.resourceId === locked.id)?.metadata,
+    ).toMatchObject({ requireIndependentApproval: true });
+    await patch(relaxed).expect(200);
+    expect((await detail(locked.id)).body).toMatchObject({
+      requireIndependentApproval: true,
+      effectiveRequireIndependentApproval: true,
+      effectiveApprovalMode: 'MANUAL',
+    });
+  });
+
+  it('aggregates current reservations once per page and preserves historical requests', async () => {
+    await patch({ enabled: true }).expect(200);
+    await issue({ name: 'Third' }).expect(201);
+    const single = (await issue().expect(201)).body;
+    const multi = (await issue({ maxUses: 5 }).expect(201)).body;
+    const other = await tenant();
+    await api('patch', config, other).send({ enabled: true }).expect(200);
+    const outside = (
+      await api('post', tokens, other).send({ name: 'Other' }).expect(201)
+    ).body;
+    for (const row of [single, multi, multi, outside]) {
+      await db.query(
+        `INSERT INTO device_enrollment_requests
+    (tenant_id,enrollment_token_id,installation_id,idempotency_key,request_fingerprint,public_key,public_key_fingerprint,key_algorithm,approval_mode,created_at,verification_expires_at,status,verified_at,reserved_at,reservation_expires_at)
+    SELECT $1,$2,uuid_generate_v4(),uuid_generate_v4(),repeat('a',64),'fixture-key',repeat('b',64),'ECDSA_P256','MANUAL',now()-interval '5 minutes',now()+interval '5 minutes',state::enrollment_request_status,now()-interval '3 minutes',now()-interval '2 minutes',now()+duration
+    FROM (VALUES ('PENDING_APPROVAL',interval '5 minutes'),('PENDING_APPROVAL',interval '-1 minute'),('CANCELLED',interval '5 minutes'),('EXPIRED',interval '-1 minute')) r(state,duration)`,
+        [row.tenantId, row.id],
+      );
+    }
+    const full = (await detail(single.id).expect(200)).body;
+    expect(full).toMatchObject({
+      remainingUses: 1,
+      reservedCount: 1,
+      availableUses: 0,
+      status: 'ACTIVE',
+      isUsable: false,
+      unavailableReason: 'CAPACITY_RESERVED',
+    });
+    const sizes: number[] = [];
+    for (const limit of [1, 2]) {
+      const spy = vi.spyOn(db.logger, 'logQuery');
+      try {
+        const page = (
+          await api('get', tokens)
+            .query({ limit, status: 'ACTIVE' })
+            .expect(200)
+        ).body;
+        const queries = spy.mock.calls.map(([sql]) => sql);
+        expect(
+          queries.filter((q) => q.includes('device_enrollment_requests')),
+        ).toHaveLength(1);
+        sizes.push(queries.length);
+        expect(page).toMatchObject({ total: 3, page: 1, limit });
+        expect(page.data).toHaveLength(Math.min(2, limit));
+        if (limit === 2) expect(page.data).toContainEqual(full);
+        expect(page.data[0]).toMatchObject({
+          id: multi.id,
+          reservedCount: 2,
+          availableUses: 3,
+        });
+        expect(JSON.stringify(page)).not.toMatch(
+          /fixture-key|publicKey|tokenHash|identifierDigest|requestFingerprint/,
+        );
+        expect(JSON.stringify(page).includes(multi.token)).toBe(false);
+      } finally {
+        spy.mockRestore();
+      }
+    }
+    expect(sizes[0]).toBe(sizes[1]);
+    await patch({ enabled: false }).expect(200);
+    expect((await detail(multi.id)).body).toMatchObject({
+      reservedCount: 2,
+      availableUses: 3,
+      isUsable: false,
+    });
+    await revoke(single.id).expect(204);
+    expect((await detail(single.id)).body).toMatchObject({
+      reservedCount: 0,
+      availableUses: 0,
+      status: 'REVOKED',
+    });
+    expect(
+      await db.query(
+        'SELECT status FROM device_enrollment_requests WHERE enrollment_token_id=$1 AND status=$2',
+        [single.id, 'PENDING_APPROVAL'],
+      ),
+    ).toHaveLength(2);
   });
   it('keeps exhaustion and expiry permanent and releases expired bindings', async () => {
     await patch({ enabled: true, approvalMode: 'AUTOMATIC' }).expect(200);

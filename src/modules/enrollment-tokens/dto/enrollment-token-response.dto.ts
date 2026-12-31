@@ -7,6 +7,25 @@ import {
   EnrollmentPath,
 } from '../../../constants/index.js';
 export class EnrollmentTokenResponseDto {
+  @ApiProperty({ description: 'Independent review requirement at issuance.' })
+  requireIndependentApproval!: boolean;
+  @ApiProperty({
+    description: 'Issued or current tenant requirement. Forces manual review.',
+  })
+  effectiveRequireIndependentApproval!: boolean;
+  @ApiProperty({
+    type: 'integer',
+    minimum: 0,
+    description: 'Valid pending approval reservations.',
+  })
+  reservedCount!: number;
+  @ApiProperty({
+    type: 'integer',
+    minimum: 0,
+    description:
+      'Unreserved capacity. Check isUsable separately during pauses.',
+  })
+  availableUses!: number;
   @ApiProperty({ type: String, format: 'uuid' }) id!: string;
   @ApiProperty({ type: String, format: 'uuid' }) tenantId!: string;
   @ApiProperty({ type: String, format: 'uuid', nullable: true }) deviceId!:
