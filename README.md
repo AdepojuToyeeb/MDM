@@ -346,3 +346,170 @@ DB_HOST='<isolated-host>' DB_PORT='<isolated-port>' DB_USERNAME='<fixture-role>'
   DB_PASSWORD='<fixture-password>' DB_DATABASE=devices_test NODE_ENV=test \
   npm run test:e2e -- --exclude test/admin-create-audit.e2e-spec.ts
 ```
+
+## Enrollment administration
+
+Phase 5C authorizes future enrollment. Issuing a token leaves device status,
+timestamps and usage counters untouched. Android provisioning, redemption,
+approval processing, device authentication and MQTT belong to later phases.
+
+### Deployment
+
+Pause tenant creation on all old instances before migration. Review pending
+migrations, apply them, synchronize the catalogue and deploy every API instance
+before reopening tenant creation. Grant the new permissions explicitly to roles.
+Use the final command for local startup.
+
+```sh
+npm run migration:show
+npm run migration:run
+npm run permissions:sync
+npm run start:dev
+```
+
+Migration `1798509766000-CreateEnrollmentSettingsAndTokens.ts` inserts disabled
+settings for every physical tenant in one statement, including suspended and
+soft-deleted rows. **Reversal destroys settings and token history.** New tenant
+creation inserts defaults and the tenant audit event in the same transaction.
+A missing policy produces a sanitized 500 and requires operational repair.
+
+### Policy and authorizations
+
+Every tenant starts disabled with PRE_REGISTERED_ONLY, MANUAL approval and
+optional serial numbers. Default and maximum lifetimes are 1440 and 10080
+minutes. Default and maximum uses are 1 and 100. Send positive JSON integers.
+Defaults must fit their tenant maximum. Platform ceilings are 43200 minutes
+and 10000 uses. PATCH validates the combined policy. Set a smaller default and
+maximum together when needed. Defaults apply at issuance only.
+
+PRE_REGISTERED_ONLY permits existing assets, TOKEN_ONLY permits new assets,
+and HYBRID permits both. Every path requires a token. A serial alone confers
+no authority. Unbound bulk tokens under PRE_REGISTERED_ONLY still require
+resolution of a registered asset. A binding requires a pending device in the
+same tenant and its registered serial when mandatory. A composite foreign
+key enforces ownership. Only one outstanding authorization per bound device
+is allowed, including temporarily blocked authorizations. Revoke it to replace it.
+
+A binding or explicit SINGLE_USE resolves to one use. Otherwise supply maxUses
+or inherit defaultTokenUses. Two or more uses require MULTI_USE and both
+creation grants. Explicit type and count must agree. A caller can request
+MANUAL under AUTOMATIC. A mandatory MANUAL policy always prevails.
+
+Store the returned secret securely at issuance. Only the 201 response contains
+`token` and carries `Cache-Control: no-store`. The server generates 32 random
+bytes encoded as lowercase hexadecimal and stores only a unique SHA-256
+digest. Revoke and replace a lost secret. Use the record UUID for administration.
+
+The API intersects issued and current paths, further restricting bound tokens
+to their specific existing asset. MANUAL and required serial each prevail if
+either policy requires them. The use cap is the smaller of issued and current
+limits. Reducing the cap to or below usage permanently sets exhausted_at.
+Remaining capacity bottoms out at zero. Expiry is the earliest of original
+expiry, stored expiry_ceiling and issuance plus current maximum lifetime.
+Tightening lowers the stored ceiling permanently, even before expiration.
+Relaxation cannot extend it. This also covers tokens left unread during changes.
+
+Status precedence is REVOKED, EXPIRED (inclusive deadline), EXHAUSTED, ACTIVE.
+Check isUsable and unavailableReason as well. Pausing blocks issuance and use,
+preserves revocation access and lets deadlines run. Resuming can restore valid
+authorizations with compatible paths. Individual revocation is idempotent.
+Bulk revocation includes temporarily blocked tokens and preserves terminal
+history. Both operations leave tenant policy and enrolled devices intact.
+
+Mutations lock the active tenant, then the settings row exclusively, then any
+device and token rows, then write audit events. This serializes same-tenant
+mutations across processes. Large policy reductions and bulk updates can delay
+other writes in that tenant. Future redemption must repeat policy and device
+checks under these locks and consume capacity atomically. An unbound token
+and a submitted serial must never take over an existing asset.
+
+Tenant plus creation time and ID support ordered pages. Tenant plus device
+supports binding checks. Tenant plus expiry ceiling supports lifetime range
+queries. Status evaluation and substring search can still scan tenant rows.
+
+### API and audit
+
+All routes require bearer authentication, version 1 and active tenant scope.
+System administrators must select X-Tenant-ID. Members may omit their own
+selector. Foreign resources return 404. Device binding also requires devices:read.
+
+| Method and route | Permission | Success |
+| --- | --- | --- |
+| GET /api/enrollment-settings | enrollment-settings:read | 200 policy |
+| PATCH /api/enrollment-settings | enrollment-settings:update | 200 merged policy |
+| POST /api/enrollment-tokens | enrollment-tokens:create plus enrollment-tokens:create-bulk for multiple uses | 201 metadata and one-time secret |
+| GET /api/enrollment-tokens | enrollment-tokens:read | 200 data, total, page, limit |
+| GET /api/enrollment-tokens/:id | enrollment-tokens:read | 200 metadata |
+| POST /api/enrollment-tokens/:id/revoke | enrollment-tokens:revoke | 204 including terminal records |
+| POST /api/enrollment-tokens/revoke-all | enrollment-tokens:revoke-all | 200 revokedCount |
+
+List filters include literal name search, status, tokenType, issued approvalMode,
+deviceId and createdBy. Use page and limit (1 and 20 by default, limit up to 100).
+Sort by name, createdAt, expiresAt, maxUses or usedCount using sortBy and
+sortOrder. Default order is createdAt DESC with ID as the tie-breaker.
+
+ENROLLMENT_ENABLED and ENROLLMENT_DISABLED track switches. Other changes
+produce ENROLLMENT_SETTINGS_UPDATED with changed fields, safe before/after
+values and aggregate restriction counts. ENROLLMENT_TOKEN_CREATED stores
+issuance limits, approval, mode and binding presence. ENROLLMENT_TOKEN_REVOKED
+records type. ENROLLMENT_TOKENS_REVOKED_ALL records the affected count.
+Unchanged settings and empty revocations produce no mutation events.
+Resource summaries use tenant or token names. Audit writes share the business
+transaction and exclude secrets, digests and free-form descriptions.
+
+### Enrollment curl examples
+
+Run in Bash with placeholders replaced. Save the secret from each successful
+creation privately. TOKEN_ID below is a record UUID.
+
+```bash
+BASE='http://localhost:3000/api'
+DEVICE_ID='<device-uuid>'
+TOKEN_ID='<token-record-uuid>'
+headers=(-H 'Authorization: Bearer <access-token>' -H 'X-API-Version: 1' -H 'X-Tenant-ID: <tenant-uuid>' -H 'Content-Type: application/json')
+curl "${headers[@]}" "$BASE/enrollment-settings"
+curl "${headers[@]}" -X PATCH "$BASE/enrollment-settings" -d '{"enabled":true}'
+curl "${headers[@]}" "$BASE/enrollment-tokens" -d '{"name":"Reception","deviceId":"'"$DEVICE_ID"'","tokenType":"SINGLE_USE","expiresInMinutes":60}'
+curl "${headers[@]}" "$BASE/enrollment-tokens" -d '{"name":"Field deployment","tokenType":"MULTI_USE","maxUses":50}'
+# Creation response secret placeholder is <one-time-visible-enrollment-secret>
+curl "${headers[@]}" "$BASE/enrollment-tokens?status=ACTIVE&limit=20"
+curl "${headers[@]}" "$BASE/enrollment-tokens/$TOKEN_ID"
+curl "${headers[@]}" -X POST "$BASE/enrollment-tokens/$TOKEN_ID/revoke"
+curl "${headers[@]}" -X PATCH "$BASE/enrollment-settings" -d '{"enabled":false}'
+curl "${headers[@]}" "$BASE/enrollment-tokens/revoke-all" -d '{"confirm":true}'
+```
+
+### DBeaver verification
+
+The first query should return zero rows. Replace the tenant placeholder for
+the scoped checks.
+
+```sql
+SELECT t.id FROM tenants t
+LEFT JOIN tenant_enrollment_settings s ON s.tenant_id = t.id
+WHERE s.tenant_id IS NULL;
+
+SELECT * FROM tenant_enrollment_settings WHERE tenant_id = '<tenant-uuid>';
+SELECT id, device_id, token_type, used_count, max_uses, expires_at,
+       expiry_ceiling, exhausted_at, revoked_at
+FROM device_enrollment_tokens WHERE tenant_id = '<tenant-uuid>'
+ORDER BY created_at DESC, id DESC LIMIT 20;
+
+SELECT action, resource_type, resource_id, request_id, created_at
+FROM audit_logs WHERE tenant_id = '<tenant-uuid>'
+AND resource_type IN ('ENROLLMENT_SETTINGS', 'ENROLLMENT_TOKEN')
+ORDER BY created_at DESC LIMIT 20;
+```
+
+Run the full suite only with an isolated PostgreSQL fixture and test application
+configuration. The administrator regression suite mocks prompts and redirects
+its connection to a disposable database.
+
+```bash
+npx tsc --noEmit
+npm run build
+npm run lint
+npm test
+DB_HOST='<private-socket-directory>' DB_PORT=5432 DB_USERNAME='<fixture-role>' \
+  DB_PASSWORD='<fixture-password>' DB_DATABASE=enrollment_test NODE_ENV=test npm run test:e2e
+```
