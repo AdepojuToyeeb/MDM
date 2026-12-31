@@ -269,7 +269,7 @@ Scoped lookups return the same `DEVICE_NOT_FOUND` for missing and inaccessible I
 Registration sets ANDROID, CUSTOM_AGENT and PENDING_ENROLLMENT. Only a pending
 device with no first enrollment can change or clear its serial number.
 ACTIVE and SUSPENDED devices permit other metadata edits. DECOMMISSIONING and
-DECOMMISSIONED devices reject edits. No endpoint changes status.
+DECOMMISSIONED devices reject edits. Registry metadata endpoints cannot change status. Successful enrollment activates the device.
 
 ### Integrity and audit
 
@@ -349,9 +349,9 @@ DB_HOST='<isolated-host>' DB_PORT='<isolated-port>' DB_USERNAME='<fixture-role>'
 
 ## Enrollment administration
 
-Phase 5C authorizes future enrollment. Issuing a token leaves device status,
-timestamps and usage counters untouched. Android provisioning, redemption,
-approval processing, device authentication and MQTT belong to later phases.
+Issuing a token leaves device status, timestamps and usage counters untouched.
+[Approval and activation](docs/engineering/enrollment-activation.md) consume a use.
+Operational device authentication, Android provisioning and MQTT remain separate work.
 
 ### Deployment
 
@@ -419,8 +419,8 @@ history. Both operations leave tenant policy and enrolled devices intact.
 Mutations lock the active tenant, then the settings row exclusively, then any
 device and token rows, then write audit events. This serializes same-tenant
 mutations across processes. Large policy reductions and bulk updates can delay
-other writes in that tenant. Future redemption must repeat policy and device
-checks under these locks and consume capacity atomically. An unbound token
+other writes in that tenant. Redemption repeats policy and device
+checks under these locks and consumes capacity atomically. An unbound token
 and a submitted serial must never take over an existing asset.
 
 Tenant plus creation time and ID support ordered pages. Tenant plus device
@@ -517,7 +517,7 @@ DB_HOST='<private-socket-directory>' DB_PORT=5432 DB_USERNAME='<fixture-role>' \
 ## Phase 5D.1 enrollment persistence
 
 The five tables below support enrollment. Phase 5D.2 uses attempts and challenges.
-Approval, token redemption, operational authentication and activation remain deferred.
+Phase 5D.3 adds approvals, redemption and activation. Operational authentication remains deferred.
 An asset can predate enrollment and survive a factory reset. A reported serial,
 installation UUID or unverified public key grants no authority. Reported fields
 stay on the attempt and never overwrite the asset.
@@ -690,21 +690,15 @@ token expiry (including the permanent ceiling). Pauses never extend deadlines.
 replacement is submitted. Revocation invalidates the authorization immediately.
 See [agent enrollment](#phase-5d2-agent-enrollment) for the protocol.
 
-**5D.3** must enforce approval authority and separation of duties. Coordinate
-tenant eligibility, locked settings, token restrictions, existing reservations,
-device eligibility, ownership evidence, request finalization, credential
-registration, activation, token consumption and audit atomically for every
-completion path. A tenant lock cannot serialize competing global hardware
-claims. Use a shared concurrency boundary across tenants and a server-controlled
-versioned keyed digest with a rotation strategy. No digest generation or
-cross-tenant search API exists here. **5D.4** covers recovery and end-to-end
-concurrency, including reservation and consumption races.
+**5D.3** performs approval, activation and token consumption atomically.
+See the [implementation report and local runbook](docs/engineering/enrollment-activation.md)
+for the decision API, permissions, digest rotation and recovery tests.
 
 ### Migration and read-only DBeaver checks
 
 Confirm the target connection and backup before manual deployment. Run the
 following against the intended environment before starting the updated app.
-No permission synchronization is needed for this change.
+The persistence migration alone needs no new permissions. Phase 5D.3 requires permission synchronization.
 
 ```bash
 npm run migration:show
@@ -740,17 +734,14 @@ SELECT (SELECT count(*) FROM device_enrollment_requests) AS requests,
 
 ## Phase 5D.2 agent enrollment
 
-A manually reviewed attempt for a pre-registered, device-bound installation
-stops at **PENDING_APPROVAL**. The device remains PENDING_ENROLLMENT. The server
-creates no assets, enrollments, credentials or claims and leaves firstEnrolledAt,
-lastSeenAt and usedCount unchanged. Automatic finalization and unbound asset
-resolution are deferred to 5D.3. Ineligible paths fail before request creation.
+Manual proof stops at **PENDING_APPROVAL**. The device stays pending until approval.
+Automatic proof can complete enrollment immediately. For a persistent simulator,
+manual approval and automatic walkthrough see [Phase 5D.3](docs/engineering/enrollment-activation.md).
 
 ### Local configuration and simulation
 
-Use an isolated, already migrated Phase 5D.1 environment with an existing
-authorized test operator. No migration, permission sync or environment file
-edit is required for this milestone. The API defaults to
+Use an isolated migrated database with synchronized permissions and an authorized
+test operator. The agent API defaults to
 `AGENT_ENROLLMENT_ENABLED=false`. Disabled routes return 404 and are omitted
 from Swagger paths. The CLI retains its prior environment requirements.
 
@@ -759,14 +750,15 @@ For a local development shell with the usual project configuration, run
 ```bash
 export AGENT_ENROLLMENT_ENABLED=true
 export ENROLLMENT_JWT_SECRET="$(openssl rand -hex 32)"
+export OWNERSHIP_DIGEST_KEYS="1:$(openssl rand -hex 32)"
 export ENROLLMENT_JWT_ISSUER=mdm-agent-enrollment
 export ENROLLMENT_JWT_AUDIENCE=mdm-enrollment
 npm run start:dev
 ```
 
 The signing key must be 32 independent random bytes encoded as 64 hex
-characters. Use a stable, separately managed test key for server restart tests.
-Changing it invalidates sessions. Issuer and audience default to the values
+characters. Retain both secrets for this database across restarts. Never regenerate an ownership key under an existing version.
+Changing the signing key invalidates sessions. Issuer and audience default to the values
 above and must differ from their human counterparts. Use a distinct audience
 per environment. Keep the service on a trusted local network.
 
@@ -832,8 +824,8 @@ a UUID and a canonical public key. deviceInfo is required. Its optional
 nullable fields are manufacturer, model, serialNumber, androidVersion,
 sdkVersion (positive integer) and agentVersion. Strings are trimmed. Serial
 numbers follow the registry's printable ASCII uppercase convention. A supplied
-conflicting serial fails. When required, both registered and submitted
-serials must be present and match. Observations never establish ownership.
+conflicting serial fails. For existing devices requiring serial evidence, both values must match.
+New registrations only require the submitted value when mandatory. Observations never establish ownership.
 
 The server looks up the Phase 5C digest, then locks active tenant, settings,
 device, token, relevant request and challenge in order as applicable. It
@@ -894,7 +886,7 @@ original key can complete proof. No replacement key is accepted.
 ECDSA verification precedes locking. Under lock the server rechecks the key,
 request, purpose, tenant, challenge digest and authorization. The conditional
 single-use update checks PostgreSQL clock_timestamp() after waiting for locks.
-Failed eligibility, capacity or audit writes roll it back. Initial proof
+Failed eligibility, capacity or audit writes roll it back. Manual proof
 atomically records verification and reserves one use until the earlier of
 24 hours or effective token expiry. Available capacity is max(0, remainingUses
 minus valid reservations). A reserved single-use token stays ACTIVE with
@@ -902,7 +894,7 @@ usedCount 0, reservedCount 1 and availableUses 0. The existing holder can
 recover without another free slot. A pause prevents new allocation and
 preserves valid deadlines.
 
-Verification returns requestId, status, accessToken, tokenType Bearer,
+Pending verification results include requestId, status, accessToken, tokenType Bearer,
 expiresIn, reservationExpiresAt and pollAfterSeconds. The HS256 JWT has
 type enrollment+jwt, dedicated issuer and audience, request UUID sub,
 installationId, purpose ENROLLMENT_STATUS, jti, iat and exp. It lasts at
@@ -955,7 +947,7 @@ SELECT r.id, r.status, r.verified_at, r.reserved_at, r.reservation_expires_at,
        d.first_enrolled_at, d.last_seen_at
 FROM device_enrollment_requests r
 JOIN device_enrollment_tokens t ON (t.id,t.tenant_id)=(r.enrollment_token_id,r.tenant_id)
-JOIN devices d ON (d.id,d.tenant_id)=(r.device_id,r.tenant_id)
+LEFT JOIN devices d ON (d.id,d.tenant_id)=(r.device_id,r.tenant_id)
 WHERE r.tenant_id = '<tenant-uuid>'
 ORDER BY r.created_at DESC LIMIT 20;
 
