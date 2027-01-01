@@ -23,7 +23,7 @@ import { DeviceCredential as Credential } from '../../entities/device-credential
 import { DeviceEnrollmentToken as Token } from '../../entities/device-enrollment-token.entity.js';
 import { getSettings } from '../enrollment-settings/enrollment-policy.js';
 import { evaluateToken } from '../enrollment-tokens/token-policy.js';
-import { decisionTime } from '../agent-enrollment/enrollment-challenges.js';
+import { decisionTime } from '../enrollment-persistence/decision-time.js';
 import { discrepancies, ended, manual } from './eligibility.js';
 import type { RequestQueryDto, HistoryQueryDto } from './review.dto.js';
 export function missing(): never {

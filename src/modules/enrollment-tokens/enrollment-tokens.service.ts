@@ -1,3 +1,4 @@
+import { decisionTime } from '../enrollment-persistence/decision-time.js';
 import {
   Injectable,
   NotFoundException,
@@ -16,7 +17,7 @@ import {
 } from '../../constants/index.js';
 import type { TenantAccessContext as Context } from '../../common/types/tenants.type.js';
 import { assertPermission } from '../../common/utils/auth.util.js';
-import {reservations} from '../enrollment-persistence/reservations.js';
+import { reservations } from '../enrollment-persistence/reservations.js';
 import { DeviceEnrollmentToken as Token } from '../../entities/device-enrollment-token.entity.js';
 import { getSettings } from '../enrollment-settings/enrollment-policy.js';
 import { Device } from '../../entities/device.entity.js';
@@ -117,7 +118,7 @@ export class EnrollmentTokensService {
             })
             .andWhere(
               '(' + statusSql + ")='ACTIVE'",
-              policyParameters(settings, new Date()),
+              policyParameters(settings, await decisionTime(manager)),
             )
             .getExists()
         )
@@ -126,7 +127,7 @@ export class EnrollmentTokensService {
             message: 'An outstanding authorization exists for this device',
           });
       }
-      const now = new Date(),
+      const now = await decisionTime(manager),
         expiresAt = new Date(now.getTime() + 60000 * config.ttl);
       const { token, tokenHash } = generateEnrollmentToken();
       const { ttl: _ttl, ...snapshot } = config;
@@ -169,13 +170,8 @@ export class EnrollmentTokensService {
     return this.db.transaction('REPEATABLE READ', async (manager) => {
       const row = await this.lookup(manager, context, id);
       const settings = await getSettings(manager, context.tenantId);
-      const now = new Date();
-      const counts = await reservations(
-        manager,
-        context.tenantId,
-        [row],
-        now,
-      );
+      const now = await decisionTime(manager);
+      const counts = await reservations(manager, context.tenantId, [row], now);
       return tokenResponse(row, settings, now, counts.get(row.id));
     });
   }
@@ -183,7 +179,7 @@ export class EnrollmentTokensService {
     assertPermission(context, PermissionKey.ENROLLMENT_TOKENS_READ);
     return this.db.transaction('REPEATABLE READ', async (manager) => {
       const settings = await getSettings(manager, context.tenantId),
-        now = new Date();
+        now = await decisionTime(manager);
       const query = manager
         .createQueryBuilder(Token, 't')
         .where('t.tenantId=:tenantId', { tenantId: context.tenantId });
@@ -214,12 +210,7 @@ export class EnrollmentTokensService {
         .skip((dto.page - 1) * dto.limit)
         .take(dto.limit)
         .getManyAndCount();
-      const counts = await reservations(
-        manager,
-        context.tenantId,
-        rows,
-        now,
-      );
+      const counts = await reservations(manager, context.tenantId, rows, now);
       return {
         data: rows.map((row) =>
           tokenResponse(row, settings, now, counts.get(row.id)),
@@ -235,7 +226,7 @@ export class EnrollmentTokensService {
     return this.db.transaction(async (manager) => {
       const settings = await getSettings(manager, context.tenantId, true),
         row = await this.lookup(manager, context, id, true),
-        now = new Date();
+        now = await decisionTime(manager);
       if (
         evaluateToken(row, settings, now).status !==
         EnrollmentTokenStatus.ACTIVE
@@ -265,7 +256,7 @@ export class EnrollmentTokensService {
       });
     return this.db.transaction(async (manager) => {
       const settings = await getSettings(manager, context.tenantId, true),
-        now = new Date();
+        now = await decisionTime(manager);
       const { affected } = await manager
         .createQueryBuilder()
         .update(Token)

@@ -1,3 +1,4 @@
+import { decisionTime } from '../enrollment-persistence/decision-time.js';
 import { Injectable } from '@nestjs/common';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { IsNull, MoreThan, Raw, type EntityManager } from 'typeorm';
@@ -23,12 +24,6 @@ import type {
   ChallengeResponseDto,
 } from './enrollment.dto.js';
 
-export async function decisionTime(manager: EntityManager) {
-  const [row] = await manager.query<{ instant: Date }[]>(
-    'SELECT clock_timestamp() AS instant',
-  );
-  return row.instant;
-}
 function matches(state: State, purpose: Purpose) {
   if (state === State.COMPLETED) return purpose === Purpose.ENROLLMENT_RECOVERY;
   return state === State.PENDING_VERIFICATION

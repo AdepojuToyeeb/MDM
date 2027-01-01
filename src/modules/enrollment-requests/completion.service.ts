@@ -21,7 +21,7 @@ import { DeviceEnrollmentToken as Token } from '../../entities/device-enrollment
 import type { TenantEnrollmentSettings as Settings } from '../../entities/tenant-enrollment-settings.entity.js';
 import { AuditService } from '../audit-logs/audit.service.js';
 import { parseKey, denied } from '../agent-enrollment/protocol.js';
-import { decisionTime } from '../agent-enrollment/enrollment-challenges.js';
+import { decisionTime } from '../enrollment-persistence/decision-time.js';
 import { evaluateToken } from '../enrollment-tokens/token-policy.js';
 import { OwnershipService } from './ownership.service.js';
 import { checkCompletion, conflict, independent } from './eligibility.js';

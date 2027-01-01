@@ -38,6 +38,7 @@ async function fixture() {
     execute: vi.fn(),
   };
   const manager = {
+    query: vi.fn(async () => [{ instant: new Date() }]),
     getRepository: () => ({
       findOne: vi.fn().mockResolvedValue({ id: context.tenantId }),
     }),

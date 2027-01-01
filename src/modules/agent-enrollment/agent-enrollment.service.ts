@@ -38,7 +38,8 @@ import {
   reservationCapacity,
   reservationDeadline,
 } from '../enrollment-persistence/request-lifecycle.js';
-import { EnrollmentChallenges, decisionTime } from './enrollment-challenges.js';
+import { decisionTime } from '../enrollment-persistence/decision-time.js';
+import { EnrollmentChallenges } from './enrollment-challenges.js';
 import {
   EnrollmentSessionService,
   pollAfterSeconds,
@@ -103,13 +104,25 @@ export class AgentEnrollmentService {
     tenantId: string,
     deviceId: string | null,
     tokenId: string,
-    hash?: string,
-    serial?: string | null,
+    source: { hash: string; serial: string | null } | { requestId: string },
   ) {
+    const { hash, serial } =
+      'hash' in source ? source : { hash: undefined, serial: null };
     const settings = await getSettings(m, tenantId, true).catch((error) => {
       if (error instanceof NotFoundException) denied();
       throw error;
     });
+    // Approval can bind a new asset while this transaction waits for settings.
+    // Read the committed binding before taking the device and token locks.
+    if ('requestId' in source && !deviceId) {
+      const current = await m.findOneBy(Attempt, {
+        tenantId,
+        id: source.requestId,
+        enrollmentTokenId: tokenId,
+      });
+      if (!current) denied();
+      deviceId = current.deviceId;
+    }
     const device = deviceId
       ? await m.findOne(Device, { where: { tenantId, id: deviceId }, lock })
       : serial
@@ -140,14 +153,16 @@ export class AgentEnrollmentService {
     const { tenantId, deviceId, enrollmentTokenId, id, installationId } =
       source;
 
-    const scope = await this.scope(m, tenantId, deviceId, enrollmentTokenId);
+    const scope = await this.scope(m, tenantId, deviceId, enrollmentTokenId, {
+      requestId: id,
+    });
     const row = await m
       .createQueryBuilder(Attempt, 'r')
       .addSelect('r.publicKey')
       .where({
         id,
         tenantId,
-        deviceId: deviceId ?? IsNull(),
+        deviceId: scope.device?.id ?? IsNull(),
         enrollmentTokenId,
         installationId,
       })
@@ -186,8 +201,7 @@ export class AgentEnrollmentService {
         tenantId,
         source.deviceId,
         source.id,
-        tokenHash,
-        info.serialNumber,
+        { hash: tokenHash, serial: info.serialNumber },
       );
       const deviceId = device?.id ?? null;
       const prior = await m.findOne(Attempt, {

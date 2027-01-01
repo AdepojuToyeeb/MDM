@@ -140,7 +140,19 @@ describe('ownership', () => {
   const service = (keys: string) =>
     new OwnershipService(new ConfigService({ OWNERSHIP_DIGEST_KEYS: keys }));
   it('rejects reused, missing or malformed secrets', () => {
+    const ring = Array.from(
+      { length: 17 },
+      (_, i) => String(i + 1) + ':' + key(),
+    );
+    expect(
+      validOwnershipKeys(ring.slice(0, 16).join(','), human, agent, true),
+    ).toBe(true);
     for (const input of [
+      ring.join(','),
+      '1:',
+      '01:' + first,
+      '-1:' + first,
+      '1:' + first.slice(1),
       '',
       '1:abc',
       '1:' + human,

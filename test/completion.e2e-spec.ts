@@ -1,3 +1,17 @@
+import { decisionTime } from '../src/modules/enrollment-persistence/decision-time.js';
+import {
+  isRequestExpired,
+  holdsReservation,
+} from '../src/modules/enrollment-persistence/request-lifecycle.js';
+import {
+  EnrollmentRequestStatus as State,
+  EnrollmentTokenStatus as Life,
+} from '../src/constants/index.js';
+import {
+  outcome,
+  recoveryUntil,
+} from '../src/modules/enrollment-requests/completion.service.js';
+import { EnrollmentSessionService } from '../src/modules/agent-enrollment/enrollment-session.service.js';
 import { Permission } from '../src/entities/permission.entity.js';
 import { PermissionKey as P } from '../src/constants/index.js';
 import {
@@ -8,7 +22,7 @@ import {
 } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, stat, rm } from 'node:fs/promises';
+import { mkdtemp, stat, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -41,6 +55,7 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
   let fixture: Awaited<ReturnType<typeof createIsolatedDatabase>>,
     db: DataSource,
     app: INestApplication<App>,
+    peer: INestApplication<App>,
     human: string,
     reviewer: string,
     serial: string,
@@ -56,10 +71,14 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
     pair.publicKey
       .export({ format: 'der', type: 'spki' })
       .toString('base64url');
-  const api = (method: 'get' | 'patch' | 'post', path: string) =>
-    request(app.getHttpServer())[method](path).set('X-API-Version', '1');
-  const admin = (method: 'get' | 'patch' | 'post', path: string) =>
-    api(method, path)
+  const api = (method: 'get' | 'patch' | 'post', path: string, server = app) =>
+    request(server.getHttpServer())[method](path).set('X-API-Version', '1');
+  const admin = (
+    method: 'get' | 'patch' | 'post',
+    path: string,
+    server = app,
+  ) =>
+    api(method, path, server)
       .set('Authorization', 'Bearer ' + human)
       .set('X-Tenant-ID', tenantId);
   const patch = (changes: object) =>
@@ -90,8 +109,11 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
       dsaEncoding: 'der',
     }).toString('base64url'),
   });
-  const verify = (c: Record<string, string>, body: object = proof(c)) =>
-    api('post', base + '/' + c.requestId + '/verify').send(body);
+  const verify = (
+    c: Record<string, string>,
+    body: object = proof(c),
+    server = app,
+  ) => api('post', base + '/' + c.requestId + '/verify', server).send(body);
   const refresh = (id: string, installationId: string, jwt?: string) => {
     const res = api('post', base + '/' + id + '/challenge').send({
       installationId,
@@ -110,22 +132,13 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
   const attempts = () => db.getRepository(Attempt).findBy({ tenantId });
   const challenges = () => db.getRepository(Challenge).findBy({ tenantId });
   const start = async (body = data()) => (await submit(body).expect(201)).body;
-  beforeAll(async () => {
-    fixture = await createIsolatedDatabase();
-    const name = fixture.source.options.database;
-    if (typeof name !== 'string' || !/^mdm_[a-f0-9]+_test$/.test(name))
-      throw Error('Expected disposable database');
-    vi.stubEnv('DB_DATABASE', name);
-    vi.stubEnv('OWNERSHIP_DIGEST_KEYS', '1:' + randomBytes(32).toString('hex'));
-    vi.stubEnv('AGENT_ENROLLMENT_ENABLED', 'true');
-    vi.stubEnv('ENROLLMENT_JWT_SECRET', randomBytes(32).toString('hex'));
-    vi.stubEnv('JWT_SECRET', randomBytes(32).toString('hex'));
+  async function boot() {
     const { AppModule } = await import('../src/app.module.js');
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(EmailService)
       .useValue({ send: vi.fn() })
       .compile();
-    app = module.createNestApplication();
+    const app = module.createNestApplication();
     limitEnrollmentBody(app);
     setupSwagger(app);
     app.setGlobalPrefix('api');
@@ -142,6 +155,22 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
       }),
     );
     await app.listen(0, '127.0.0.1');
+    return app;
+  }
+  beforeAll(async () => {
+    fixture = await createIsolatedDatabase();
+    const name = fixture.source.options.database;
+    if (typeof name !== 'string' || !/^mdm_[a-f0-9]+_test$/.test(name))
+      throw Error('Expected disposable database');
+    vi.stubEnv('DB_DATABASE', name);
+    vi.stubEnv('OWNERSHIP_DIGEST_KEYS', '1:' + randomBytes(32).toString('hex'));
+    vi.stubEnv('AGENT_ENROLLMENT_ENABLED', 'true');
+    vi.stubEnv('ENROLLMENT_JWT_SECRET', randomBytes(32).toString('hex'));
+    vi.stubEnv('JWT_SECRET', randomBytes(32).toString('hex'));
+    app = await boot();
+    peer = await boot();
+    expect(app.get(DataSource)).not.toBe(peer.get(DataSource));
+    expect(peer.get(DataSource).options.database).toBe(name);
     db = app.get(DataSource);
     expect(db.options.database).toBe(name);
     const email = randomUUID() + '@example.com',
@@ -169,6 +198,7 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
       .insert(Object.values(P).map((key) => ({ key })));
   });
   afterAll(async () => {
+    await peer?.close();
     await app?.close();
     await fixture?.close();
     vi.unstubAllEnvs();
@@ -177,6 +207,7 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
     pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
     serial = randomUUID().toUpperCase();
     app.get(EnrollmentGuard)['counts'].clear();
+    peer.get(EnrollmentGuard)['counts'].clear();
     tenantId = (
       await api('post', '/api/tenants')
         .set('Authorization', 'Bearer ' + human)
@@ -226,13 +257,18 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
 
   const requests = '/api/enrollment-requests',
     history = '/api/device-enrollments';
-  const review = (id: string, action = 'approve', actor = reviewer) =>
-    admin('post', requests + '/' + id + '/' + action).set(
+  const review = (
+    id: string,
+    action = 'approve',
+    actor = reviewer,
+    server = app,
+  ) =>
+    admin('post', requests + '/' + id + '/' + action, server).set(
       'Authorization',
       'Bearer ' + actor,
     );
-  const bulk = (requestIds: string[], actor = reviewer) =>
-    admin('post', requests + '/bulk-approve')
+  const bulk = (requestIds: string[], actor = reviewer, server = app) =>
+    admin('post', requests + '/bulk-approve', server)
       .set('Authorization', 'Bearer ' + actor)
       .send({ requestIds, confirm: true });
   async function pending() {
@@ -640,8 +676,8 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
       const { id } = await pending();
       const other =
         op === 'bulk'
-          ? bulk([id])
-          : review(id, op, human).send(
+          ? bulk([id], reviewer, peer)
+          : review(id, op, human, peer).send(
               op === 'approve'
                 ? {}
                 : {
@@ -797,7 +833,12 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
     async (mode) => {
       const dir = await mkdtemp(join(tmpdir(), 'mdm-sim-'));
       const passphrase = randomUUID();
-      async function run(flag: string) {
+      async function run(
+        flag: string,
+        expected = 0,
+        phrase = passphrase,
+        directory = dir,
+      ) {
         const child = spawn(
           process.execPath,
           ['scripts/dev/test-device-enrollment.mjs', flag],
@@ -805,7 +846,7 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
             env: {
               ENROLLMENT_TEST_URL: await app.getUrl(),
               ENROLLMENT_TEST_SERIAL: serial,
-              ENROLLMENT_TEST_DIR: dir,
+              ENROLLMENT_TEST_DIR: directory,
               ENROLLMENT_TEST_PASSPHRASE_FD: '3',
             },
             stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
@@ -821,15 +862,22 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
         const closed = once(child, 'close');
         const stream = child.stdio[3];
         if (stream && 'end' in stream)
-          stream.end(flag === '--automatic' ? '' : passphrase);
-        child.stdin.end(flag === '--resume' ? '' : token);
+          stream.end(flag === '--automatic' ? '' : phrase);
+        child.stdin.end(
+          flag === '--resume' || flag === '--status' || expected !== 0
+            ? ''
+            : token,
+        );
         const [code] = await closed;
         expect(
           output.includes(token) ||
             output.includes(passphrase) ||
+            output.includes(phrase) ||
+            output.includes(serial) ||
+            /eyJ[\w-]+\./.test(output) ||
             output.includes('PRIVATE KEY'),
         ).toBe(false);
-        expect(code, output).toBe(0);
+        expect(code, output).toBe(expected);
         return output;
       }
       try {
@@ -838,6 +886,34 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
           expect((await stat(join(dir, 'identity.enc'))).mode & 0o777).toBe(
             0o600,
           );
+          const file = join(dir, 'identity.enc');
+          const original = await readFile(file);
+          expect(await run('--persist', 1)).toContain('Identity exists');
+          expect(await run('--resume', 1, randomUUID())).toContain(
+            'recovery / decrypt identity',
+          );
+          expect(
+            await run('--status', 1, passphrase, join(dir, 'missing')),
+          ).toContain('Identity path missing');
+          expect(
+            await run('--persist', 1, passphrase, process.cwd()),
+          ).toContain('outside the repository');
+          expect((await readFile(file)).equals(original)).toBe(true);
+          const damaged = Buffer.from(original);
+          damaged[damaged.length - 1] ^= 1;
+          await writeFile(file, damaged);
+          expect(await run('--status', 1)).toContain('decrypt identity');
+          expect((await readFile(file)).equals(damaged)).toBe(true);
+          await writeFile(file, original);
+          await db.query("UPDATE tenants SET status='SUSPENDED' WHERE id=$1", [
+            tenantId,
+          ]);
+          expect(await run('--status', 1)).toContain('HTTP 401');
+          expect((await readFile(file)).equals(original)).toBe(true);
+          await db.query("UPDATE tenants SET status='ACTIVE' WHERE id=$1", [
+            tenantId,
+          ]);
+          expect(await run('--status')).toContain('PENDING_APPROVAL');
           await review((await attempts())[0].id).expect(200);
           expect(await run('--resume')).toContain('COMPLETED');
         } else {
@@ -862,6 +938,7 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
         await rm(dir, { recursive: true, force: true });
       }
     },
+    15000,
   );
 
   it.each(['capacity', 'credential', 'ownership', 'device'])(
@@ -897,7 +974,10 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
       }
       if (!bound && kind !== 'ownership') serial = randomUUID().toUpperCase();
       const b = await start();
-      const responses = await Promise.all([verify(a, signed), verify(b)]);
+      const responses = await Promise.all([
+        verify(a, signed),
+        verify(b, proof(b), peer),
+      ]);
       expect(responses.map((r) => r.status).sort((a, b) => a - b)).toEqual([
         200,
         expect.any(Number),
@@ -951,7 +1031,7 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
     const { id } = await pending();
     const [result, revocation] = await Promise.all([
       review(id),
-      admin('post', tokens + '/revoke-all').send({ confirm: true }),
+      admin('post', tokens + '/revoke-all', peer).send({ confirm: true }),
     ]);
     expect(revocation.status).toBe(200);
     expect([200, 409]).toContain(result.status);
@@ -967,7 +1047,7 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
     const { id, body } = await pending();
     const [challenge] = await Promise.all([
       refresh(id, body.installationId).expect(200),
-      review(id).expect(200),
+      review(id, 'approve', reviewer, peer).expect(200),
     ]);
     const session = (await verify(challenge.body).expect(200)).body;
     expect((await poll(id, session.accessToken).expect(200)).body.status).toBe(
@@ -1091,7 +1171,10 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
     pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
     serial = randomUUID().toUpperCase();
     const b = await start();
-    const results = await Promise.all([verify(a, signed), verify(b)]);
+    const results = await Promise.all([
+      verify(a, signed),
+      verify(b, proof(b), peer),
+    ]);
     expect(results.filter((r) => r.status === 200)).toHaveLength(1);
     const manual = results[0].status === 200;
     expect(await detail()).toMatchObject({
@@ -1106,4 +1189,727 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
       ]),
     ).toHaveLength(1);
   });
+
+  describe('two-pool contention', () => {
+    async function noWaiters() {
+      await vi.waitFor(async () => {
+        expect(
+          await db.query(
+            "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND (wait_event_type='Lock' OR state LIKE 'idle in transaction%')",
+          ),
+        ).toHaveLength(0);
+      });
+    }
+    it.each(['disable', 'revoke', 'suspend', 'permission'])(
+      'serializes approval behind %s on another server',
+      async (operation) => {
+        const { id } = await pending();
+        const actor = await member([P.ENROLLMENT_REQUESTS_APPROVE]);
+        const [role] = await db.query(
+          'SELECT role_id FROM tenant_memberships WHERE tenant_id=$1',
+          [tenantId],
+        );
+        const changeRequest =
+          operation === 'permission'
+            ? request(peer.getHttpServer())
+                .put('/api/roles/' + role.role_id + '/permissions')
+                .set('X-API-Version', '1')
+                .set('Authorization', 'Bearer ' + human)
+                .set('X-Tenant-ID', tenantId)
+                .send({ permissions: [P.ENROLLMENT_REQUESTS_READ] })
+            : operation === 'suspend'
+              ? api('patch', '/api/tenants/' + tenantId + '/status', peer)
+                  .set('Authorization', 'Bearer ' + human)
+                  .send({ status: 'SUSPENDED' })
+              : operation === 'disable'
+                ? admin('patch', settings, peer).send({ enabled: false })
+                : admin('post', tokens + '/' + tokenId + '/revoke', peer);
+        // Queue the mutation first, then approval behind it at the first conflicting row lock.
+        const gate = fixture.source.createQueryRunner();
+        await gate.startTransaction();
+        try {
+          if (operation === 'permission')
+            await gate.query('SELECT id FROM roles WHERE id=$1 FOR UPDATE', [
+              role.role_id,
+            ]);
+          else if (operation === 'suspend')
+            await gate.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE', [
+              tenantId,
+            ]);
+          else
+            await gate.query(
+              'SELECT tenant_id FROM tenant_enrollment_settings WHERE tenant_id=$1 FOR UPDATE',
+              [tenantId],
+            );
+          async function waits(n: number) {
+            await vi.waitFor(
+              async () =>
+                expect(
+                  await gate.query(
+                    "SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'",
+                  ),
+                ).toHaveLength(n),
+              { timeout: 2500, interval: 15 },
+            );
+          }
+          const mutation = changeRequest.then((r) => r.status);
+          await waits(1);
+          const approval = review(id, 'approve', actor).then((r) => r.status);
+          await waits(2);
+          await gate.commitTransaction();
+          expect(await mutation).toBe(operation === 'revoke' ? 204 : 200);
+          expect(await approval).toBe(
+            operation === 'permission'
+              ? 403
+              : operation === 'suspend'
+                ? 404
+                : 409,
+          );
+        } finally {
+          if (gate.isTransactionActive) await gate.rollbackTransaction();
+          await gate.release();
+        }
+        expect((await attempts())[0].status).toBe('PENDING_APPROVAL');
+        expect(
+          await db.query(
+            'SELECT used_count FROM device_enrollment_tokens WHERE id=$1',
+            [tokenId],
+          ),
+        ).toEqual([{ used_count: 0 }]);
+        expect(
+          await db.query(
+            'SELECT 1 FROM device_credentials WHERE tenant_id=$1',
+            [tenantId],
+          ),
+        ).toHaveLength(0);
+        expect(
+          (await events()).some(
+            (e) => e.action === 'ENROLLMENT_REQUEST_APPROVED',
+          ),
+        ).toBe(false);
+        await noWaiters();
+      },
+    );
+    const iterations = Number(process.env.ENROLLMENT_ITERATIONS ?? 2);
+    if (!Number.isInteger(iterations) || iterations < 1 || iterations > 50)
+      throw Error('ENROLLMENT_ITERATIONS must be 1 to 50');
+    it('repeats bound versus unbound approval with a competing withdrawal', async () => {
+      for (let i = 0; i < iterations; i++) {
+        app.get(EnrollmentGuard)['counts'].clear();
+        if (i > 0) {
+          serial = randomUUID().toUpperCase();
+          deviceId = (
+            await db
+              .getRepository(Device)
+              .save({ tenantId, name: 'Target', serialNumber: serial })
+          ).id;
+          token = (await issue()).body.token;
+        }
+        pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+        const bound = await pending();
+        token = (await issue({ deviceId: null, maxUses: 1 })).body.token;
+        pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+        const unbound = await pending();
+        const withdraw = i % 2 === 0 ? 'cancel' : 'reject';
+        const [a, b, c] = await Promise.all([
+          review(bound.id),
+          review(unbound.id, 'approve', reviewer, peer),
+          review(bound.id, withdraw, human, peer).send({
+            reason: withdraw === 'cancel' ? 'OTHER' : 'SECURITY_CONCERN',
+          }),
+        ]);
+        expect([a.status, b.status].sort((x, y) => x - y)).toEqual([200, 409]);
+        expect(c.status).toBe(a.status === 200 ? 409 : 204);
+        if (a.status === 200)
+          await review(unbound.id, 'cancel')
+            .send({ reason: 'OTHER' })
+            .expect(204);
+        await verifyDatabase(a.status === 200 ? bound.id : unbound.id);
+        expect(
+          await db.query(
+            'SELECT 1 FROM device_enrollments WHERE device_id=$1',
+            [deviceId],
+          ),
+        ).toHaveLength(1);
+        expect(
+          await db.query(
+            'SELECT 1 FROM device_credentials WHERE tenant_id=$1',
+            [tenantId],
+          ),
+        ).toHaveLength(i + 1);
+        expect(
+          await db.query(
+            'SELECT sum(used_count)::int AS uses FROM device_enrollment_tokens WHERE tenant_id=$1',
+            [tenantId],
+          ),
+        ).toEqual([{ uses: i + 1 }]);
+        expect(
+          (await attempts()).filter(
+            (row) => row.status === State.PENDING_APPROVAL,
+          ),
+        ).toHaveLength(0);
+        await noWaiters();
+      }
+    }, 60000);
+    it('repeats overlapping bulk, individual and cross-tenant approvals', async () => {
+      const original = tenantId;
+      const foreign = (
+        await api('post', '/api/tenants')
+          .set('Authorization', 'Bearer ' + human)
+          .send({ name: 'Concurrent', slug: randomUUID() })
+          .expect(201)
+      ).body.id;
+      for (let i = 0; i < iterations; i++) {
+        app.get(EnrollmentGuard)['counts'].clear();
+        const ids: string[] = [];
+        for (const tenant of [original, foreign]) {
+          tenantId = tenant;
+          await patch({
+            enabled: true,
+            requireIndependentApproval: false,
+            enrollmentMode: 'TOKEN_ONLY',
+          });
+          token = (
+            await issue({
+              deviceId: null,
+              maxUses: tenant === original ? 3 : 1,
+            })
+          ).body.token;
+          for (let j = 0; j < (tenant === original ? 3 : 1); j++) {
+            serial = randomUUID().toUpperCase();
+            pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+            ids.push((await pending()).id);
+          }
+        }
+        const unrelated = review(ids[3], 'approve', reviewer, peer);
+        tenantId = original;
+        const [a, b, single, other] = await Promise.all([
+          bulk(ids.slice(0, 3)),
+          bulk([ids[2], ids[1], ids[0]], human, peer),
+          review(ids[1]),
+          unrelated,
+        ]);
+        expect([a.status, b.status, single.status, other.status]).toEqual([
+          200, 200, 200, 200,
+        ]);
+        expect(a.body.failed + b.body.failed).toBe(0);
+        expect(a.body.successful + b.body.successful).toBeGreaterThanOrEqual(2);
+        for (const table of [
+          'device_credentials',
+          'device_enrollments',
+          'device_ownership_claims',
+        ]) {
+          expect(
+            await db.query(
+              'SELECT 1 FROM ' + table + ' WHERE tenant_id=ANY($1)',
+              [[original, foreign]],
+            ),
+          ).toHaveLength(4 * (i + 1));
+        }
+        expect(
+          await db.query(
+            "SELECT 1 FROM device_enrollment_requests WHERE tenant_id=ANY($1) AND status<>'COMPLETED'",
+            [[original, foreign]],
+          ),
+        ).toHaveLength(0);
+        expect(
+          await db.query(
+            'SELECT 1 FROM device_enrollment_tokens WHERE tenant_id=ANY($1) AND used_count<>max_uses AND revoked_at IS NULL AND used_count>0',
+            [[original, foreign]],
+          ),
+        ).toHaveLength(0);
+        expect(
+          await db.query(
+            'SELECT sum(used_count)::int AS uses FROM device_enrollment_tokens WHERE tenant_id=ANY($1)',
+            [[original, foreign]],
+          ),
+        ).toEqual([{ uses: 4 * (i + 1) }]);
+        const logs = await db.query(
+          "SELECT action,count(*)::int AS count,count(DISTINCT resource_id)::int AS resources FROM audit_logs WHERE tenant_id=ANY($1) AND action IN ('ENROLLMENT_REQUEST_APPROVED','DEVICE_ENROLLED','DEVICE_CREDENTIAL_REGISTERED','DEVICE_OWNERSHIP_CLAIM_CREATED','DEVICE_REGISTERED') GROUP BY action",
+          [[original, foreign]],
+        );
+        expect(logs).toHaveLength(5);
+        for (const log of logs)
+          expect(log).toMatchObject({
+            count: 4 * (i + 1),
+            resources: 4 * (i + 1),
+          });
+        await noWaiters();
+      }
+    }, 60000);
+  });
+
+  it('recovers an unbound attempt queued behind asset creation', async () => {
+    await change('MANUAL', 'TOKEN_ONLY', 1, false);
+    serial = randomUUID().toUpperCase();
+    const { id, body } = await pending();
+    const gate = fixture.source.createQueryRunner();
+    await gate.startTransaction();
+    try {
+      await gate.query(
+        'SELECT tenant_id FROM tenant_enrollment_settings WHERE tenant_id=$1 FOR UPDATE',
+        [tenantId],
+      );
+      const waits = (n: number) =>
+        vi.waitFor(
+          async () =>
+            expect(
+              await gate.query(
+                "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'",
+              ),
+            ).toHaveLength(n),
+          { interval: 15, timeout: 2500 },
+        );
+      const approval = review(id, 'approve', reviewer, peer).then(
+        (r) => r.status,
+      );
+      await waits(1);
+      const recovery = refresh(id, body.installationId).then((r) => r);
+      await waits(2);
+      await gate.commitTransaction();
+      expect(await approval).toBe(200);
+      const fresh = await recovery;
+      expect(fresh.status).toBe(200);
+      expect((await verify(fresh.body).expect(200)).body.status).toBe(
+        'COMPLETED',
+      );
+      await verifyDatabase(id);
+    } finally {
+      if (gate.isTransactionActive) await gate.rollbackTransaction();
+      await gate.release();
+    }
+  });
+
+  describe('completed recovery boundaries', () => {
+    it.each(['device', 'tenant', 'enrollment', 'credential', 'expiry'])(
+      'rejects %s invalidation between challenge and proof',
+      async (kind) => {
+        const { id, body, session } = await pending();
+        await review(id).expect(200);
+        const c = (await refresh(id, body.installationId).expect(200)).body;
+        const sql = {
+          tenant: "UPDATE tenants SET status='SUSPENDED' WHERE id=$1",
+          device: "UPDATE devices SET status='SUSPENDED' WHERE tenant_id=$1",
+          enrollment:
+            "UPDATE device_enrollments SET status='REVOKED',revoked_at=clock_timestamp(),revocation_reason='ADMINISTRATIVE' WHERE tenant_id=$1",
+          credential:
+            "UPDATE device_credentials SET status='REVOKED',revoked_at=clock_timestamp(),revocation_reason='COMPROMISED' WHERE tenant_id=$1",
+          expiry:
+            'UPDATE device_credentials SET expires_at=clock_timestamp() WHERE tenant_id=$1',
+        }[kind];
+        if (!sql) throw Error('Invalid fixture');
+        await db.query(sql, [tenantId]);
+        const before = await snapshot();
+        await verify(c).expect(401);
+        await refresh(id, body.installationId).expect(401);
+        await poll(id, session.accessToken).expect(401);
+        expect((await snapshot()) === before).toBe(true);
+      },
+    );
+    it.each(['revoke', 'expire'])(
+      'retains a fixed outcome deadline after %s',
+      async (kind) => {
+        await change('AUTOMATIC', 'TOKEN_ONLY', 2, false);
+        serial = randomUUID().toUpperCase();
+        const { id, body, session } = await pending();
+        if (kind === 'revoke')
+          await admin('post', tokens + '/' + tokenId + '/revoke').expect(204);
+        else
+          await db.query(
+            'UPDATE device_enrollment_tokens SET expiry_ceiling=clock_timestamp() WHERE id=$1',
+            [tokenId],
+          );
+        expect((await detail()).status).toBe(
+          kind === 'revoke' ? 'REVOKED' : 'EXPIRED',
+        );
+        const original = (await poll(id, session.accessToken).expect(200)).body;
+        await refresh(id, randomUUID()).expect(401);
+        await poll(randomUUID(), session.accessToken).expect(401);
+        for (let i = 0; i < 2; i++) {
+          const fresh = (await refresh(id, body.installationId).expect(200))
+            .body;
+          const next = (await verify(fresh, proof(fresh), peer).expect(200))
+            .body;
+          expect(next.recoveryExpiresAt).toBe(session.recoveryExpiresAt);
+          expect((await poll(id, next.accessToken).expect(200)).body).toEqual(
+            original,
+          );
+          await verify(fresh).expect(401);
+        }
+        expect((await detail()).usedCount).toBe(1);
+        await verifyDatabase(id);
+      },
+    );
+    it('rejects pending session renewal proof after approval changes its purpose', async () => {
+      const { id, body, session } = await pending();
+      const c = (
+        await refresh(id, body.installationId, session.accessToken).expect(200)
+      ).body;
+      expect(c.purpose).toBe('SESSION_RENEWAL');
+      await review(id).expect(200);
+      await verify(c).expect(401);
+      const recovery = (await refresh(id, body.installationId).expect(200))
+        .body;
+      expect(recovery.purpose).toBe('ENROLLMENT_RECOVERY');
+      await verify(recovery).expect(200);
+    });
+    it('denies recovery when the completion window closes behind a row lock', async () => {
+      await change();
+      const { id, body } = await pending();
+      const fresh = (await refresh(id, body.installationId).expect(200)).body;
+      const result = await blocked(
+        () => verify(fresh),
+        `UPDATE device_enrollment_requests SET
+ completed_at=clock_timestamp()-interval '24 hours'+interval '500 milliseconds',
+ verified_at=verified_at-interval '24 hours', created_at=created_at-interval '24 hours',
+ verification_expires_at=verification_expires_at-interval '24 hours' WHERE id=$1`,
+        [id],
+        true,
+      );
+      expect(result.status).toBe(401);
+      expect(
+        (await challenges()).find((c) => c.id === fresh.challengeId)
+          ?.consumedAt,
+      ).toBeNull();
+      expect((await detail()).usedCount).toBe(1);
+    });
+  });
+
+  it('keeps database expiration boundaries exclusive at millisecond precision', async () => {
+    const { id, session } = await pending();
+    const [r] = await attempts();
+    const dbNow = await decisionTime(db.manager);
+    const cutoff = new Date(dbNow.getTime() + 10000);
+    r.reservationExpiresAt = cutoff;
+    r.verificationExpiresAt = cutoff;
+    for (const delta of [-1, 0, 1]) {
+      const instant = new Date(cutoff.getTime() + delta);
+      expect(holdsReservation(r, Life.ACTIVE, cutoff, instant)).toBe(delta < 0);
+      expect(
+        isRequestExpired(
+          {
+            status: State.PENDING_VERIFICATION,
+            verificationExpiresAt: cutoff,
+            verifiedAt: null,
+            reservedAt: null,
+            reservationExpiresAt: null,
+          },
+          cutoff,
+          instant,
+        ),
+      ).toBe(delta >= 0);
+    }
+    await review(id).expect(200);
+    const [completed] = await attempts();
+    const deadline = recoveryUntil(completed);
+    const sessions = app.get(EnrollmentSessionService);
+    const header = 'Bearer ' + session.accessToken;
+    for (const delta of [-1, 0, 1]) {
+      const instant = new Date(deadline.getTime() + delta);
+      const result = outcome(db.manager, completed, instant);
+      if (delta < 0)
+        await expect(result).resolves.toMatchObject({ requestId: id });
+      else await expect(result).rejects.toMatchObject({ status: 401 });
+      const claims = JSON.parse(
+        Buffer.from(session.accessToken.split('.')[1], 'base64url').toString(),
+      );
+      const clock = vi
+        .spyOn(Date, 'now')
+        .mockReturnValue(claims.exp * 1000 + delta);
+      try {
+        if (delta < 0)
+          expect(sessions.authenticate(header, id)).toBe(
+            completed.installationId,
+          );
+        else expect(() => sessions.authenticate(header, id)).toThrow();
+      } finally {
+        clock.mockRestore();
+      }
+    }
+  });
+  it('agrees on expiration despite a skewed application clock and after a reservation delay', async () => {
+    const { id, session } = await pending();
+    await db.query(
+      "UPDATE device_enrollment_tokens SET expiry_ceiling=clock_timestamp()+interval '30 seconds' WHERE id=$1",
+      [tokenId],
+    );
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(Date.now() + 60000));
+      expect(await detail()).toMatchObject({
+        status: 'ACTIVE',
+        reservedCount: 1,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    await db.query(
+      "UPDATE device_enrollment_requests SET created_at=now()-interval '6 minutes', verified_at=now()-interval '4 minutes',reserved_at=now()-interval '4 minutes',reservation_expires_at=now()-interval '1 minute' WHERE id=$1",
+      [id],
+    );
+    expect(await detail()).toMatchObject({
+      availableUses: 1,
+      reservedCount: 0,
+    });
+    expect(
+      (await admin('get', requests).query({ status: 'EXPIRED' }).expect(200))
+        .body.total,
+    ).toBe(1);
+    expect(
+      (await admin('get', requests + '/' + id).expect(200)).body.status,
+    ).toBe('EXPIRED');
+    expect((await poll(id, session.accessToken).expect(200)).body.status).toBe(
+      'EXPIRED',
+    );
+    await review(id).expect(409);
+    expect((await attempts())[0].status).toBe('PENDING_APPROVAL');
+  });
+
+  describe.skipIf(process.env.ENROLLMENT_PROCESS_TEST !== '1')(
+    'isolated Node worker',
+    () => {
+      const v1 = () => process.env.OWNERSHIP_DIGEST_KEYS!;
+      let child: ReturnType<typeof spawn> | undefined;
+      async function terminate() {
+        if (child && child.exitCode === null && child.signalCode === null) {
+          const exited = once(child, 'exit');
+          child.kill('SIGKILL');
+          await exited;
+        }
+        child = undefined;
+      }
+      afterEach(terminate);
+      async function restart(keys = v1()) {
+        await terminate();
+        const database = fixture.source.options.database;
+        if (
+          typeof database !== 'string' ||
+          !/^mdm_[a-f0-9]{32}_test$/.test(database)
+        )
+          throw Error('Disposable database required');
+        child = spawn(
+          process.execPath,
+          ['test/fixtures/enrollment-worker.mjs'],
+          {
+            env: {
+              ...process.env,
+              NODE_ENV: 'test',
+              DB_DATABASE: database,
+              OWNERSHIP_DIGEST_KEYS: keys,
+              OBSERVE_APP_KEY: '',
+              OBSERVE_APP_SECRET: '',
+              DOTENV_CONFIG_PATH: '/dev/null',
+            },
+            stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+          },
+        );
+        const [ready] = await Promise.race([
+          once(child, 'message'),
+          once(child, 'exit'),
+        ]);
+        if (!ready?.url) throw Error('Worker startup failed. Build first.');
+        return request(ready.url);
+      }
+      async function lost(res: request.Test, expected: number) {
+        const dropped = once(child!, 'message');
+        const failure = await res.set('X-Drop-Result', 'yes').then(
+          () => null,
+          (error: NodeJS.ErrnoException) => error.code,
+        );
+        expect(failure).toBe('ECONNRESET');
+        expect((await dropped)[0].dropped).toBe(expected);
+      }
+      const remoteApprove = (client: ReturnType<typeof request>, id: string) =>
+        client
+          .post(requests + '/' + id + '/approve')
+          .set('X-API-Version', '1')
+          .set('Authorization', 'Bearer ' + reviewer)
+          .set('X-Tenant-ID', tenantId);
+      it('recovers an automatic activation after losing the proof response', async () => {
+        await change();
+        const body = data(),
+          c = await start(body);
+        const worker = await restart();
+        await lost(
+          worker
+            .post(base + '/' + c.requestId + '/verify')
+            .set('X-API-Version', '1')
+            .send(proof(c)),
+          200,
+        );
+        const server = await restart();
+        await verify(c).expect(401);
+        const fresh = (
+          await server
+            .post(base + '/' + c.requestId + '/challenge')
+            .set('X-API-Version', '1')
+            .send({ installationId: body.installationId })
+            .expect(200)
+        ).body;
+        const session = (await verify(fresh).expect(200)).body;
+        const row = await verifyDatabase(c.requestId);
+        expect(
+          (await poll(c.requestId, session.accessToken).expect(200)).body,
+        ).toMatchObject({ enrollmentId: row.id, credentialId: row.credential });
+        expect(await detail()).toMatchObject({
+          usedCount: 1,
+          reservedCount: 0,
+        });
+      }, 20000);
+      it('recovers lost submission, reservation and approval responses across hard restarts', async () => {
+        const body = data(),
+          key = randomUUID();
+        let server = await restart();
+        await lost(
+          server
+            .post(base)
+            .set('X-API-Version', '1')
+            .set('Idempotency-Key', key)
+            .send(body),
+          201,
+        );
+        const [row] = await attempts();
+        expect(row.status).toBe('PENDING_VERIFICATION');
+        const c = (await submit(body, key).expect(200)).body;
+        expect(c.requestId).toBe(row.id);
+        server = await restart();
+        await lost(
+          server
+            .post(base + '/' + row.id + '/verify')
+            .set('X-API-Version', '1')
+            .send(proof(c)),
+          200,
+        );
+        expect(await detail()).toMatchObject({
+          reservedCount: 1,
+          usedCount: 0,
+        });
+        server = await restart();
+        await lost(remoteApprove(server, row.id), 200);
+        server = await restart();
+        const retry = await remoteApprove(server, row.id).expect(200);
+        const fresh = (
+          await server
+            .post(base + '/' + row.id + '/challenge')
+            .set('X-API-Version', '1')
+            .send({ installationId: body.installationId })
+            .expect(200)
+        ).body;
+        const session = (await verify(fresh).expect(200)).body;
+        expect(
+          (await poll(row.id, session.accessToken).expect(200)).body
+            .enrollmentId,
+        ).toBe(retry.body.enrollmentId);
+        await verifyDatabase(row.id);
+        expect(await detail()).toMatchObject({
+          reservedCount: 0,
+          usedCount: 1,
+        });
+        expect((await events()).map((e) => e.action).sort()).toEqual([
+          'ENROLLMENT_REQUEST_APPROVED',
+          'ENROLLMENT_REQUEST_SUBMITTED',
+          'ENROLLMENT_REQUEST_VERIFIED',
+        ]);
+      }, 30000);
+      it('kills a backend after activation before commit, releases locks and retries', async () => {
+        const { id } = await pending();
+        const original = await snapshot();
+        const server = await restart();
+        const gate = fixture.source.createQueryRunner();
+        await gate.connect();
+        await gate.startTransaction();
+        try {
+          await db.query(`CREATE FUNCTION wait_final_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+ PERFORM pg_advisory_xact_lock(42113,17); RETURN NEW; END; $$;
+ CREATE TRIGGER block_final_audit BEFORE INSERT ON audit_logs FOR EACH ROW WHEN (NEW.action='DEVICE_CREDENTIAL_REGISTERED') EXECUTE FUNCTION wait_final_audit()`);
+          await gate.query('SELECT pg_advisory_xact_lock(42113,17)');
+          const interrupted = remoteApprove(server, id).then(
+            () => null,
+            (error: NodeJS.ErrnoException) => error.code,
+          );
+          await vi.waitFor(
+            async () =>
+              expect(
+                await gate.query(
+                  "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event='advisory' AND pg_backend_pid()=ANY(pg_blocking_pids(pid))",
+                ),
+              ).toHaveLength(1),
+            { timeout: 3500 },
+          );
+          await terminate();
+          expect(await interrupted).toBe('ECONNRESET');
+          await gate.commitTransaction();
+          await vi.waitFor(async () =>
+            expect(
+              await db.query(
+                'SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND xact_start IS NOT NULL',
+              ),
+            ).toHaveLength(0),
+          );
+          expect((await snapshot()) === original).toBe(true);
+        } finally {
+          if (gate.isTransactionActive) await gate.rollbackTransaction();
+          await gate.release();
+          await db.query(
+            'DROP TRIGGER IF EXISTS block_final_audit ON audit_logs; DROP FUNCTION IF EXISTS wait_final_audit()',
+          );
+        }
+        await remoteApprove(await restart(), id).expect(200);
+        await verifyDatabase(id);
+      }, 20000);
+      it('retains v1 evidence across restarts, rejects missing or replaced keys and writes v2', async () => {
+        const { id } = await pending();
+        await review(id).expect(200);
+        const v2 = '2:' + randomBytes(32).toString('hex');
+        const both = v2 + ',' + v1();
+        const previous = tenantId;
+        tenantId = (
+          await api('post', '/api/tenants')
+            .set('Authorization', 'Bearer ' + human)
+            .send({ name: 'Other', slug: randomUUID() })
+            .expect(201)
+        ).body.id;
+        await patch({ enabled: true, enrollmentMode: 'TOKEN_ONLY' });
+        token = (await issue({ deviceId: null, maxUses: 2 })).body.token;
+        pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+        const other = await pending();
+        const before = await snapshot();
+        await remoteApprove(await restart(v2), other.id).expect(503);
+        const conflict = await remoteApprove(
+          await restart(both),
+          other.id,
+        ).expect(409);
+        expect(conflict.body.code).toBe('ENROLLMENT_REVIEW_REQUIRED');
+        expect(JSON.stringify(conflict.body)).not.toContain(previous);
+        await remoteApprove(
+          await restart('1:' + randomBytes(32).toString('hex')),
+          other.id,
+        ).expect(503);
+        expect((await snapshot()) === before).toBe(true);
+        pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+        serial = randomUUID().toUpperCase();
+        const fresh = await pending();
+        await remoteApprove(await restart(both), fresh.id).expect(200);
+        // The local v1-only writer is now stale. Even an unrelated serial must fail closed.
+        pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+        serial = randomUUID().toUpperCase();
+        await review(other.id, 'cancel').send({ reason: 'OTHER' }).expect(204);
+        const stale = await pending();
+        const unchanged = await snapshot();
+        await review(stale.id).expect(503);
+        expect((await snapshot()) === unchanged).toBe(true);
+        expect(
+          await db.query(
+            'SELECT digest_key_version FROM device_ownership_claims WHERE tenant_id=ANY($1) ORDER BY digest_key_version',
+            [[tenantId, previous]],
+          ),
+        ).toEqual([{ digest_key_version: 1 }, { digest_key_version: 2 }]);
+        // Isolate this test's temporary v2 ring from later v1-only test cases.
+        await db.query(
+          "UPDATE device_ownership_claims SET status='RELEASED', released_at=clock_timestamp() WHERE tenant_id=$1 AND digest_key_version=2",
+          [tenantId],
+        );
+      }, 30000);
+    },
+  );
 }); // suite

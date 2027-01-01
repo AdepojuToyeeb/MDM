@@ -47,15 +47,17 @@ export const envValidationSchema = cliEnvValidationSchema
     ENROLLMENT_JWT_AUDIENCE: enrollmentName('JWT_AUDIENCE', 'mdm-enrollment'),
   })
   .custom((env, helpers) => {
-    if (
-      env.AGENT_ENROLLMENT_ENABLED &&
-      (!/^[0-9a-f]{64}$/i.test(env.ENROLLMENT_JWT_SECRET) ||
-        env.ENROLLMENT_JWT_SECRET.toLowerCase() ===
-          env.JWT_SECRET.toLowerCase() ||
-        env.ENROLLMENT_JWT_ISSUER === env.JWT_ISSUER ||
-        env.ENROLLMENT_JWT_AUDIENCE === env.JWT_AUDIENCE)
-    )
-      return helpers.error('any.invalid');
+    if (env.AGENT_ENROLLMENT_ENABLED) {
+      if (
+        !/^[0-9a-f]{64}$/i.test(env.ENROLLMENT_JWT_SECRET) ||
+        env.ENROLLMENT_JWT_SECRET.toLowerCase() === env.JWT_SECRET.toLowerCase()
+      )
+        return helpers.error('enrollment.signing');
+      if (env.ENROLLMENT_JWT_ISSUER === env.JWT_ISSUER)
+        return helpers.error('enrollment.issuer');
+      if (env.ENROLLMENT_JWT_AUDIENCE === env.JWT_AUDIENCE)
+        return helpers.error('enrollment.audience');
+    }
     if (
       !validOwnershipKeys(
         env.OWNERSHIP_DIGEST_KEYS,
@@ -64,12 +66,17 @@ export const envValidationSchema = cliEnvValidationSchema
         env.AGENT_ENROLLMENT_ENABLED,
       )
     )
-      return helpers.error('any.invalid');
+      return helpers.error('enrollment.ownership');
     return env;
   })
   .messages({
-    'any.invalid':
-      'Agent enrollment requires an independent 64-hex signing and versioned ownership keys, issuer and audience',
+    'enrollment.signing':
+      'ENROLLMENT_JWT_SECRET must be 64 hex characters and distinct from JWT_SECRET',
+    'enrollment.issuer': 'ENROLLMENT_JWT_ISSUER must differ from JWT_ISSUER',
+    'enrollment.audience':
+      'ENROLLMENT_JWT_AUDIENCE must differ from JWT_AUDIENCE',
+    'enrollment.ownership':
+      'OWNERSHIP_DIGEST_KEYS requires 1–16 comma-separated version:key pairs (example 1:<64 hex characters>). Use unique positive versions and independent keys distinct from both JWT secrets.',
   });
 
 export function validOwnershipKeys(

@@ -23,6 +23,7 @@ import {
 } from 'node:fs';
 
 let operation = 'configuration';
+let flow = 'enrollment';
 class SimulationError extends Error {}
 function stop(message) {
   throw new SimulationError(message);
@@ -162,6 +163,7 @@ async function simulate() {
     stop('Use a loopback HTTP(S) origin.');
   const endpoint = base.origin + '/api/agent/enrollments';
   let privateKey, installationId, requestId, file, passphrase;
+  if (resume) flow = 'recovery';
   if (persist || resume) {
     operation = 'open private simulator identity';
     file = identityFile(resume);
@@ -279,7 +281,9 @@ async function simulate() {
   const expected = flags.includes('--automatic')
     ? 'COMPLETED'
     : resume
-      ? session.status
+      ? session.status === 'COMPLETED'
+        ? 'COMPLETED'
+        : 'PENDING_APPROVAL'
       : 'PENDING_APPROVAL';
   const actual = [
     'PENDING_APPROVAL',
@@ -339,6 +343,8 @@ simulate().catch((error) => {
           EEXIST: 'Choose a new identity directory.',
           EACCES: 'Check local permissions.',
         }[code] ?? 'Check input, local identity and backend availability.');
-  console.error('Simulation failed during ' + operation + '. ' + hint);
+  console.error(
+    'Simulation failed during ' + flow + ' / ' + operation + '. ' + hint,
+  );
   process.exitCode = 1;
 });

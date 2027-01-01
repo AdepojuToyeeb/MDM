@@ -73,7 +73,13 @@ export class GlobalExceptionFilter implements ExceptionFilter {
           ? 'Service temporarily unavailable'
           : 'An unexpected server error occurred';
 
+      // Only report known contention categories, never SQL, parameters or driver details.
+      const state =
+        exception instanceof Error && 'code' in exception
+          ? exception.code
+          : undefined;
       this.logger.error({
+        ...(state === '40P01' || state === '40001' ? { sqlState: state } : {}),
         requestId,
         method: request.method,
         status,

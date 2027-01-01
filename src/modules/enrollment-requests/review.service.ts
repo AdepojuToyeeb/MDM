@@ -24,7 +24,7 @@ import { DeviceEnrollment as Enrollment } from '../../entities/device-enrollment
 import { AuditService } from '../audit-logs/audit.service.js';
 import { getSettings } from '../enrollment-settings/enrollment-policy.js';
 import { evaluateToken } from '../enrollment-tokens/token-policy.js';
-import { decisionTime } from '../agent-enrollment/enrollment-challenges.js';
+import { decisionTime } from '../enrollment-persistence/decision-time.js';
 import { conflict, ended, independent } from './eligibility.js';
 import { missing } from './enrollment-reads.service.js';
 import { CompletionService } from './completion.service.js';

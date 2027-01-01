@@ -8,6 +8,7 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { EnrollmentChallengePurpose as Purpose } from '../../constants/index.js';
+import { getLoggerConfig } from '../../config/logger.config.js';
 import { envValidationSchema } from '../../config/env.validation.js';
 import { EnrollmentSessionService } from './enrollment-session.service.js';
 import {
@@ -221,6 +222,15 @@ it('defaults off and rejects shared key bytes, issuer and audience', () => {
     ENROLLMENT_JWT_SECRET: randomBytes(32).toString('hex'),
   };
   expect(envValidationSchema.validate(enabled).error).toBeUndefined();
+  const bareKey = enabled.OWNERSHIP_DIGEST_KEYS.slice(2);
+  const message = envValidationSchema.validate({
+    ...enabled,
+    PORT: 3001,
+    OWNERSHIP_DIGEST_KEYS: bareKey,
+  }).error?.message;
+  expect(message).toContain('OWNERSHIP_DIGEST_KEYS');
+  expect(message).toContain('1:');
+  expect(message).not.toContain(bareKey);
   for (const invalid of [
     { ENROLLMENT_JWT_SECRET: '' },
     { ENROLLMENT_JWT_SECRET: 'abc' },
@@ -232,3 +242,36 @@ it('defaults off and rejects shared key bytes, issuer and audience', () => {
       envValidationSchema.validate({ ...enabled, ...invalid }).error,
     ).toBeDefined();
 });
+
+it.each([true, false])(
+  'limits HTTP logs to correlation and transport metadata (production %s)',
+  (production) => {
+    const http = getLoggerConfig(production).pinoHttp;
+    if (
+      !http ||
+      Array.isArray(http) ||
+      !('serializers' in http) ||
+      !http.serializers
+    )
+      throw Error('Missing HTTP serializers');
+    const marker = randomUUID();
+    const body = {
+      enrollmentToken: marker,
+      accessToken: marker,
+      serialNumber: marker,
+      publicKey: marker,
+      privateKey: marker,
+      signature: marker,
+      challenge: marker,
+      OWNERSHIP_DIGEST_KEYS: marker,
+    };
+    const id = randomUUID();
+    const headers = { authorization: marker, cookie: marker };
+    expect(
+      http.serializers.req({ id, method: 'POST', headers, url: marker, body }),
+    ).toEqual({ id, method: 'POST' });
+    expect(http.serializers.res({ statusCode: 200, headers, body })).toEqual({
+      statusCode: 200,
+    });
+  },
+);

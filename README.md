@@ -350,7 +350,7 @@ DB_HOST='<isolated-host>' DB_PORT='<isolated-port>' DB_USERNAME='<fixture-role>'
 ## Enrollment administration
 
 Issuing a token leaves device status, timestamps and usage counters untouched.
-[Approval and activation](docs/engineering/enrollment-activation.md) consume a use.
+Approval and activation consume a use.
 Operational device authentication, Android provisioning and MQTT remain separate work.
 
 ### Deployment
@@ -691,8 +691,7 @@ replacement is submitted. Revocation invalidates the authorization immediately.
 See [agent enrollment](#phase-5d2-agent-enrollment) for the protocol.
 
 **5D.3** performs approval, activation and token consumption atomically.
-See the [implementation report and local runbook](docs/engineering/enrollment-activation.md)
-for the decision API, permissions, digest rotation and recovery tests.
+Use the enrollment administration section in Swagger for review permissions and decisions.
 
 ### Migration and read-only DBeaver checks
 
@@ -732,11 +731,12 @@ SELECT (SELECT count(*) FROM device_enrollment_requests) AS requests,
        (SELECT count(*) FROM device_ownership_claims) AS claims;
 ```
 
+Phase 5D.4 verifies key continuity against retained active evidence. Run a fresh build before setting `ENROLLMENT_PROCESS_TEST=1` for restart tests. Use `ENROLLMENT_ITERATIONS` (1–50) to repeat contention scenarios in the isolated E2E suite.
+
 ## Phase 5D.2 agent enrollment
 
 Manual proof stops at **PENDING_APPROVAL**. The device stays pending until approval.
-Automatic proof can complete enrollment immediately. For a persistent simulator,
-manual approval and automatic walkthrough see [Phase 5D.3](docs/engineering/enrollment-activation.md).
+Automatic proof can complete enrollment immediately. Use `--persist` to retain a disposable simulator identity and `--resume` to recover after review.
 
 ### Local configuration and simulation
 
