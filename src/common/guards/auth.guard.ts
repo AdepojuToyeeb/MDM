@@ -1,3 +1,7 @@
+import {
+  deviceMode,
+  DeviceGuard,
+} from '../../modules/device-auth/device.guard.js';
 import { EnrollmentGuard } from '../../modules/agent-enrollment/enrollment.guard.js';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 
@@ -29,6 +33,7 @@ export class JwtAuthGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly enrollment: EnrollmentGuard,
+    private readonly device: DeviceGuard,
     private readonly jwtService: JwtService,
 
     @InjectDataSource()
@@ -43,6 +48,8 @@ export class JwtAuthGuard implements CanActivate {
   }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
+    const device = deviceMode(context, this.reflector);
+    if (device) return this.device.authorize(context, device);
     const access = this.reflector.getAllAndOverride<RouteAccess>(
       ROUTE_ACCESS_KEY,
       [context.getHandler(), context.getClass()],

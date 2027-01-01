@@ -28,6 +28,8 @@
     "migration:show": "npm run typeorm -- migration:show -d src/database/data-source.ts",
     "permissions:sync": "node --loader ts-node/esm src/scripts/sync-permissions.ts",
     "admin:create": "npm run build && node dist/scripts/create-admin.js",
+    "device:auth:test": "node scripts/dev/test-device-enrollment.mjs --device-auth",
+    "device:auth:cleanup": "npm run build && node dist/scripts/cleanup-device-auth.js",
     "enrollment:test": "node scripts/dev/test-device-enrollment.mjs",
     "email:test": "npm run build && node dist/scripts/test-email.js"
   },

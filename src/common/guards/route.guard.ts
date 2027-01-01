@@ -1,3 +1,4 @@
+import { deviceMode } from '../../modules/device-auth/device.guard.js';
 import {
   Injectable,
   RequestMethod,
@@ -45,6 +46,13 @@ export class RouteAccessGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
+    const device = deviceMode(context, this.reflector);
+    if (device)
+      return (
+        device !== 'authenticated' ||
+        !!context.switchToHttp().getRequest<{ deviceIdentity?: unknown }>()
+          .deviceIdentity
+      );
     const access = this.reflector.getAllAndOverride<RouteAccess>(
       ROUTE_ACCESS_KEY,
       [context.getHandler(), context.getClass()],

@@ -24,6 +24,15 @@ export function setupSwagger(app: INestApplication): void {
         type: 'http',
         scheme: 'bearer',
         bearerFormat: 'JWT',
+        description: 'Operational devices only',
+      },
+      'device',
+    )
+    .addBearerAuth(
+      {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
         description: 'Temporary enrollment status only',
       },
       'enrollment',
@@ -47,6 +56,10 @@ export function setupSwagger(app: INestApplication): void {
           if (path.startsWith('/api/agent/enrollments'))
             delete document.paths[path];
         }
+      }
+      if (app.get(ConfigService).get('AGENT_AUTH_ENABLED') !== true) {
+        for (const path of Object.keys(document.paths))
+          if (path.startsWith('/api/agent/auth/')) delete document.paths[path];
       }
       return document;
     },

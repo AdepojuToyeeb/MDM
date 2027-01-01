@@ -14,6 +14,9 @@ import { homedir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  renameSync,
+  linkSync,
+  unlinkSync,
   mkdirSync,
   readFileSync,
   writeFileSync,
@@ -91,7 +94,7 @@ function identityFile(resume) {
   }
   return file;
 }
-function save(file, identity, privateKey, passphrase) {
+function save(file, identity, privateKey, passphrase, update = false) {
   const salt = randomBytes(16),
     iv = randomBytes(12);
   const cipher = createCipheriv(
@@ -107,11 +110,18 @@ function save(file, identity, privateKey, passphrase) {
     cipher.update(clear, 'utf8'),
     cipher.final(),
   ]);
-  writeFileSync(
-    file,
-    Buffer.concat([salt, iv, cipher.getAuthTag(), encrypted]),
-    { mode: 0o600, flag: 'wx' },
-  );
+  const tmp = file + '.' + randomUUID();
+  try {
+    writeFileSync(
+      tmp,
+      Buffer.concat([salt, iv, cipher.getAuthTag(), encrypted]),
+      { mode: 0o600, flag: 'wx', flush: true },
+    );
+    if (update) renameSync(tmp, file);
+    else linkSync(tmp, file);
+  } finally {
+    if (existsSync(tmp)) unlinkSync(tmp);
+  }
 }
 function load(file, passphrase, origin) {
   const bytes = readFileSync(file);
@@ -133,15 +143,28 @@ function load(file, passphrase, origin) {
     privateKey: createPrivateKey(identity.key),
     installationId: identity.installationId,
     requestId: identity.requestId,
+    idempotencyKey: identity.idempotencyKey,
+    completed: identity.completed,
   };
 }
 async function simulate() {
   const flags = process.argv.slice(2);
-  const resume = flags.includes('--resume') || flags.includes('--status'),
+  const operational = flags.includes('--device-auth');
+  if (operational && flags.length !== 1)
+    stop('Run device authentication separately.');
+  const resume =
+      operational || flags.includes('--resume') || flags.includes('--status'),
     persist = flags.includes('--persist');
   if (
     flags.some(
-      (x) => !['--persist', '--resume', '--status', '--automatic'].includes(x),
+      (x) =>
+        ![
+          '--device-auth',
+          '--persist',
+          '--resume',
+          '--status',
+          '--automatic',
+        ].includes(x),
     ) ||
     (resume && persist)
   )
@@ -163,7 +186,7 @@ async function simulate() {
     stop('Use a loopback HTTP(S) origin.');
   const endpoint = base.origin + '/api/agent/enrollments';
   let privateKey, installationId, requestId, file, passphrase;
-  if (resume) flow = 'recovery';
+  if (resume) flow = operational ? 'device authentication' : 'recovery';
   if (persist || resume) {
     operation = 'open private simulator identity';
     file = identityFile(resume);
@@ -174,10 +197,10 @@ async function simulate() {
     if (passphrase.length < 12)
       stop('Supply a separate passphrase of at least 12 characters.');
   }
-  const key = randomUUID();
-  async function call(path, data, expected, token) {
+  let key = randomUUID();
+  async function call(path, data, expected, token, root = endpoint) {
     operation = path.split('/').pop() || 'submit';
-    const response = await fetch(endpoint + path, {
+    const response = await fetch(root + path, {
       method: data ? 'POST' : 'GET',
       redirect: 'error',
       signal: AbortSignal.timeout(10000),
@@ -191,6 +214,14 @@ async function simulate() {
     });
     const result = await response.json().catch(() => null);
     if (response.status !== expected || !result) {
+      if (
+        operational &&
+        root === endpoint &&
+        [401, 404].includes(response.status)
+      )
+        stop(
+          'Missing operational identifiers and enrollment recovery unavailable. Check the original server and recovery window. Restore a complete encrypted identity or contact your administrator.',
+        );
       const code = /^[A-Z_]{2,80}$/.test(result?.code)
         ? result.code
         : 'UNEXPECTED_RESPONSE';
@@ -206,14 +237,81 @@ async function simulate() {
     }
     return result;
   }
-  let challenge;
+  async function authenticate(ref) {
+    flow = 'device authentication';
+    const root = base.origin + '/api/agent/auth';
+    const { deviceId, enrollmentId, credentialId } = ref;
+    if (!deviceId || !enrollmentId || !credentialId)
+      stop('Incomplete device references. Restore a complete identity.');
+    let previous;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const c = await call(
+        '/challenge',
+        { installationId, credentialId },
+        200,
+        undefined,
+        root,
+      );
+      operation = 'sign operational challenge';
+      const bytes = Buffer.from(c.signingPayload, 'base64url');
+      const fields = bytes.toString('utf8').split('\n');
+      if (
+        fields.length !== 11 ||
+        fields[0] !== 'MDM-DEVICE-AUTH-V1' ||
+        fields[1] !== 'DEVICE_ACCESS' ||
+        fields[2] !== (process.env.DEVICE_JWT_AUDIENCE ?? 'mdm-device') ||
+        fields[3] !== c.challengeId ||
+        fields[5] !== deviceId ||
+        fields[6] !== enrollmentId ||
+        fields[7] !== credentialId ||
+        fields[8] !== installationId ||
+        fields[9] !== c.challenge
+      )
+        stop('Operational payload binding mismatch');
+      const signature = sign('sha256', bytes, {
+        key: privateKey,
+        dsaEncoding: 'der',
+      }).toString('base64url');
+      const issued = await call(
+        '/verify',
+        { challenge: c.challenge, challengeId: c.challengeId, signature },
+        200,
+        undefined,
+        root,
+      );
+      if (
+        !issued.accessToken ||
+        issued.tokenType !== 'Bearer' ||
+        issued.accessToken === previous
+      )
+        stop('Invalid operational token response');
+      previous = issued.accessToken;
+      const me = await call('/me', undefined, 200, previous, root);
+      if (
+        me.installationId !== installationId ||
+        me.credentialId !== credentialId ||
+        me.enrollmentId !== enrollmentId ||
+        me.deviceId !== deviceId ||
+        me.tenantId !== fields[4]
+      )
+        stop('Operational identity mismatch');
+    }
+    console.log(
+      'Operational identity verified twice with distinct access tokens.',
+    );
+  }
+  let challenge, completed;
   if (resume) {
     operation = 'decrypt identity (check passphrase and origin)';
-    ({ privateKey, installationId, requestId } = load(
-      file,
-      passphrase,
-      base.origin,
-    ));
+    ({
+      privateKey,
+      installationId,
+      requestId,
+      idempotencyKey: key,
+      completed,
+    } = load(file, passphrase, base.origin));
+    if (operational && completed) return authenticate(completed);
+    if (operational) flow = 'legacy identity recovery';
     challenge = await call(
       '/' + requestId + '/challenge',
       { installationId },
@@ -299,11 +397,34 @@ async function simulate() {
   if (actual === 'COMPLETED') {
     if (!status.deviceId || !status.enrollmentId || !status.credentialId)
       stop('Missing completion references');
+    const { deviceId, enrollmentId, credentialId } = status;
+    if (file && !completed) {
+      operation = 'save operational identifiers';
+      completed = { deviceId, enrollmentId, credentialId };
+      save(
+        file,
+        {
+          installationId,
+          requestId,
+          idempotencyKey: key,
+          origin: base.origin,
+          completed,
+        },
+        privateKey,
+        passphrase,
+        true,
+      );
+    }
+    if (operational) return authenticate(completed);
     console.log(
       'COMPLETED. Device ACTIVE. Enrollment and credential references received.',
     );
     return;
   }
+  if (operational)
+    stop(
+      'Missing operational identifiers. Complete enrollment approval first.',
+    );
   if (resume) {
     console.log('PENDING_APPROVAL. Session recovered.');
     return;

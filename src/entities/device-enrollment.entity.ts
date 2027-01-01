@@ -19,6 +19,12 @@ import { DeviceEnrollmentRequest } from './device-enrollment-request.entity.js';
 import { User } from './user.entity.js';
 
 @Entity('device_enrollments')
+@Unique('uq_enrollment_auth_binding', [
+  'id',
+  'tenantId',
+  'deviceId',
+  'installationId',
+])
 @ForeignKey(() => Tenant, ['tenantId'], ['id'], {
   name: 'fk_enrollment_tenant_id',
   onDelete: 'RESTRICT',

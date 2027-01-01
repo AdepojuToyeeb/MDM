@@ -40,6 +40,10 @@ export const cliEnvValidationSchema = Joi.object({
 
 export const envValidationSchema = cliEnvValidationSchema
   .keys({
+    AGENT_AUTH_ENABLED: Joi.boolean().default(false),
+    DEVICE_JWT_SECRET: Joi.string().allow('').default(''),
+    DEVICE_JWT_ISSUER: enrollmentName('JWT_ISSUER', 'mdm-device-auth'),
+    DEVICE_JWT_AUDIENCE: enrollmentName('JWT_AUDIENCE', 'mdm-device'),
     OWNERSHIP_DIGEST_KEYS: Joi.string().allow('').default(''),
     AGENT_ENROLLMENT_ENABLED: Joi.boolean().default(false),
     ENROLLMENT_JWT_SECRET: Joi.string().allow('').default(''),
@@ -67,9 +71,36 @@ export const envValidationSchema = cliEnvValidationSchema
       )
     )
       return helpers.error('enrollment.ownership');
+    if (env.AGENT_AUTH_ENABLED || env.DEVICE_JWT_SECRET) {
+      const key = env.DEVICE_JWT_SECRET.toLowerCase();
+      if (
+        !/^[0-9a-f]{64}$/.test(key) ||
+        [
+          env.JWT_SECRET,
+          env.ENROLLMENT_JWT_SECRET,
+          ...env.OWNERSHIP_DIGEST_KEYS.split(',').map(
+            (p: string) => p.split(':')[1],
+          ),
+        ].some((k) => k?.toLowerCase() === key)
+      )
+        return helpers.error('device.key');
+      if (
+        [env.JWT_ISSUER, env.ENROLLMENT_JWT_ISSUER].includes(
+          env.DEVICE_JWT_ISSUER,
+        ) ||
+        [env.JWT_AUDIENCE, env.ENROLLMENT_JWT_AUDIENCE].includes(
+          env.DEVICE_JWT_AUDIENCE,
+        )
+      )
+        return helpers.error('device.profile');
+    }
     return env;
   })
   .messages({
+    'device.key':
+      'DEVICE_JWT_SECRET requires an independent 64-character hexadecimal key',
+    'device.profile':
+      'DEVICE_JWT_ISSUER and DEVICE_JWT_AUDIENCE must differ from human and enrollment profiles',
     'enrollment.signing':
       'ENROLLMENT_JWT_SECRET must be 64 hex characters and distinct from JWT_SECRET',
     'enrollment.issuer': 'ENROLLMENT_JWT_ISSUER must differ from JWT_ISSUER',

@@ -1,4 +1,5 @@
 import {
+  Unique,
   Column,
   Entity,
   PrimaryGeneratedColumn,
@@ -18,6 +19,7 @@ import { DeviceEnrollment } from './device-enrollment.entity.js';
 import { User } from './user.entity.js';
 
 @Entity('device_credentials')
+@Unique('uq_credential_auth_binding', ['id', 'tenantId', 'enrollmentId'])
 @ForeignKey(() => Tenant, ['tenantId'], ['id'], {
   name: 'fk_credential_tenant_id',
   onDelete: 'RESTRICT',

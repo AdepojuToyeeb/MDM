@@ -1,3 +1,5 @@
+import { DeviceLimits } from '../src/modules/device-auth/body-limit.js';
+import { deviceAuthCases } from './device-auth.cases.js';
 import { decisionTime } from '../src/modules/enrollment-persistence/decision-time.js';
 import {
   isRequestExpired,
@@ -132,6 +134,7 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
   const attempts = () => db.getRepository(Attempt).findBy({ tenantId });
   const challenges = () => db.getRepository(Challenge).findBy({ tenantId });
   const start = async (body = data()) => (await submit(body).expect(201)).body;
+  let dropVerification = false;
   async function boot() {
     const { AppModule } = await import('../src/app.module.js');
     const module = await Test.createTestingModule({ imports: [AppModule] })
@@ -140,6 +143,27 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
       .compile();
     const app = module.createNestApplication();
     limitEnrollmentBody(app);
+    app.use(
+      '/api/agent/auth/verify',
+      (
+        _req: import('express').Request,
+        res: import('express').Response,
+        next: import('express').NextFunction,
+      ) => {
+        if (dropVerification) {
+          const end = res.end.bind(res);
+          res.end = function (...args: Parameters<typeof end>) {
+            if (res.statusCode === 200) {
+              dropVerification = false;
+              res.destroy();
+              return res;
+            }
+            return end(...args);
+          } as typeof end;
+        }
+        next();
+      },
+    );
     setupSwagger(app);
     app.setGlobalPrefix('api');
     app.enableVersioning({
@@ -164,6 +188,8 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
       throw Error('Expected disposable database');
     vi.stubEnv('DB_DATABASE', name);
     vi.stubEnv('OWNERSHIP_DIGEST_KEYS', '1:' + randomBytes(32).toString('hex'));
+    vi.stubEnv('AGENT_AUTH_ENABLED', 'true');
+    vi.stubEnv('DEVICE_JWT_SECRET', randomBytes(32).toString('hex'));
     vi.stubEnv('AGENT_ENROLLMENT_ENABLED', 'true');
     vi.stubEnv('ENROLLMENT_JWT_SECRET', randomBytes(32).toString('hex'));
     vi.stubEnv('JWT_SECRET', randomBytes(32).toString('hex'));
@@ -206,6 +232,7 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
   beforeEach(async () => {
     pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
     serial = randomUUID().toUpperCase();
+    for (const server of [app, peer]) server.get(DeviceLimits).counts.clear();
     app.get(EnrollmentGuard)['counts'].clear();
     peer.get(EnrollmentGuard)['counts'].clear();
     tenantId = (
@@ -838,13 +865,14 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
         expected = 0,
         phrase = passphrase,
         directory = dir,
+        origin?: string,
       ) {
         const child = spawn(
           process.execPath,
           ['scripts/dev/test-device-enrollment.mjs', flag],
           {
             env: {
-              ENROLLMENT_TEST_URL: await app.getUrl(),
+              ENROLLMENT_TEST_URL: origin ?? (await app.getUrl()),
               ENROLLMENT_TEST_SERIAL: serial,
               ENROLLMENT_TEST_DIR: directory,
               ENROLLMENT_TEST_PASSPHRASE_FD: '3',
@@ -864,7 +892,10 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
         if (stream && 'end' in stream)
           stream.end(flag === '--automatic' ? '' : phrase);
         child.stdin.end(
-          flag === '--resume' || flag === '--status' || expected !== 0
+          flag === '--resume' ||
+            flag === '--status' ||
+            flag === '--device-auth' ||
+            expected !== 0
             ? ''
             : token,
         );
@@ -915,7 +946,49 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
           ]);
           expect(await run('--status')).toContain('PENDING_APPROVAL');
           await review((await attempts())[0].id).expect(200);
+          expect(await run('--device-auth', 1, randomUUID())).toContain(
+            'decrypt identity',
+          );
+          expect(
+            await run('--device-auth', 1, passphrase, dir, await peer.getUrl()),
+          ).toContain('origin differs');
+          // This copy has the original pre-completion format, without operational references.
+          expect(await run('--device-auth')).toContain('verified twice');
           expect(await run('--resume')).toContain('COMPLETED');
+          const complete = await readFile(file);
+          expect(complete.equals(original)).toBe(false);
+          expect((await stat(file)).mode & 0o777).toBe(0o600);
+          await db.query(
+            "UPDATE device_enrollment_requests SET completed_at=completed_at-interval '25 hours',reviewed_at=reviewed_at-interval '25 hours',verified_at=verified_at-interval '25 hours',reserved_at=reserved_at-interval '25 hours',reservation_expires_at=reservation_expires_at-interval '25 hours',created_at=created_at-interval '25 hours',verification_expires_at=verification_expires_at-interval '25 hours' WHERE tenant_id=$1",
+            [tenantId],
+          );
+          expect(await run('--device-auth')).toContain('verified twice');
+          dropVerification = true;
+          try {
+            expect(await run('--device-auth', 1)).toContain(
+              'device authentication / verify',
+            );
+            expect(dropVerification).toBe(false);
+            expect((await readFile(file)).equals(complete)).toBe(true);
+          } finally {
+            dropVerification = false;
+          }
+          expect(await run('--device-auth')).toContain('verified twice');
+          await writeFile(file, original);
+          expect(await run('--device-auth', 1)).toContain(
+            'Missing operational identifiers',
+          );
+          expect((await readFile(file)).equals(original)).toBe(true);
+          await writeFile(file, damaged);
+          expect(await run('--device-auth', 1)).toContain('decrypt identity');
+          await writeFile(file, complete);
+          await db.query("UPDATE devices SET status='SUSPENDED' WHERE id=$1", [
+            deviceId,
+          ]);
+          expect(await run('--device-auth', 1)).toContain('HTTP 401');
+          await db.query("UPDATE devices SET status='ACTIVE' WHERE id=$1", [
+            deviceId,
+          ]);
         } else {
           await change();
           expect(await run('--automatic')).toContain('COMPLETED');
@@ -934,6 +1007,13 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
             [deviceId],
           ),
         ).toHaveLength(1);
+        if (mode === 'manual') {
+          await db.query(
+            "UPDATE device_credentials SET status='REVOKED',revoked_at=now(),revocation_reason='COMPROMISED' WHERE tenant_id=$1",
+            [tenantId],
+          );
+          expect(await run('--device-auth', 1)).toContain('HTTP 401');
+        }
       } finally {
         await rm(dir, { recursive: true, force: true });
       }
@@ -1665,6 +1745,48 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
     expect((await attempts())[0].status).toBe('PENDING_APPROVAL');
   });
 
+  async function activated(automatic = false) {
+    if (automatic) await change();
+    const { id, body, session } = await pending();
+    if (!automatic) await review(id).expect(200);
+    const result = (await poll(id, session.accessToken).expect(200)).body;
+    return {
+      id,
+      session: session.accessToken as string,
+      reference: {
+        installationId: body.installationId,
+        credentialId: result.credentialId as string,
+      },
+      deviceId,
+      tenantId,
+      enrollmentId: result.enrollmentId as string,
+    };
+  }
+  async function another() {
+    pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    serial = randomUUID().toUpperCase();
+    deviceId = (
+      await db
+        .getRepository(Device)
+        .save({ tenantId, name: 'Second device', serialNumber: serial })
+    ).id;
+    const result = await issue();
+    token = result.body.token;
+    tokenId = result.body.id;
+    return activated();
+  }
+  deviceAuthCases(() => ({
+    app,
+    peer,
+    db,
+    human,
+    activated,
+    another,
+    proof,
+    blocked,
+    snapshot,
+    source: fixture.source,
+  }));
   describe.skipIf(process.env.ENROLLMENT_PROCESS_TEST !== '1')(
     'isolated Node worker',
     () => {
@@ -1725,6 +1847,52 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
           .set('X-API-Version', '1')
           .set('Authorization', 'Bearer ' + reviewer)
           .set('X-Tenant-ID', tenantId);
+      it('recovers device authentication after a lost response and worker restart', async () => {
+        const { reference } = await activated();
+        const path = '/api/agent/auth/';
+        const server = await restart();
+        const c = (
+          await server
+            .post(path + 'challenge')
+            .set('X-API-Version', '1')
+            .send(reference)
+            .expect(200)
+        ).body;
+        await lost(
+          server
+            .post(path + 'verify')
+            .set('X-API-Version', '1')
+            .send(proof(c)),
+          200,
+        );
+        const next = await restart();
+        await next
+          .post(path + 'verify')
+          .set('X-API-Version', '1')
+          .send(proof(c))
+          .expect(401);
+        const fresh = (
+          await next
+            .post(path + 'challenge')
+            .set('X-API-Version', '1')
+            .send(reference)
+            .expect(200)
+        ).body;
+        const result = (
+          await next
+            .post(path + 'verify')
+            .set('X-API-Version', '1')
+            .send(proof(fresh))
+            .expect(200)
+        ).body;
+        await (
+          await restart()
+        )
+          .get(path + 'me')
+          .set('X-API-Version', '1')
+          .set('Authorization', 'Bearer ' + result.accessToken)
+          .expect(200);
+      }, 20000);
       it('recovers an automatic activation after losing the proof response', async () => {
         await change();
         const body = data(),

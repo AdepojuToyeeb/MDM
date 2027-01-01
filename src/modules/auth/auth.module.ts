@@ -1,3 +1,4 @@
+import { DeviceAuthModule } from '../device-auth/device-auth.module.js';
 import { EnrollmentSecurityModule } from '../agent-enrollment/enrollment-security.module.js';
 import { AuditModule } from '../audit-logs/audit.module.js';
 import { Module } from '@nestjs/common';
@@ -23,6 +24,7 @@ import { PasswordManagementService } from './services/password-management.servic
   imports: [
     AuditModule,
     EnrollmentSecurityModule,
+    DeviceAuthModule,
     ConfigModule,
     PasswordModule,
     EmailModule,

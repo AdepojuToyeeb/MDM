@@ -1,3 +1,5 @@
+import { DeviceAuthChallenge } from '../src/entities/device-auth-challenge.entity.js';
+import { CreateDeviceAuthChallenges1798800000000 } from '../src/database/migrations/1798800000000-CreateDeviceAuthChallenges.js';
 import 'dotenv/config';
 import { randomUUID } from 'node:crypto';
 import { DataSource, type MigrationInterface } from 'typeorm';
@@ -60,6 +62,7 @@ export async function createIsolatedDatabase(
     CreateDevices1798506691000,
     CreateEnrollmentSettingsAndTokens1798509766000,
     CreateDeviceEnrollmentFoundation1798729452000,
+    CreateDeviceAuthChallenges1798800000000,
   ],
 ) {
   if (!isTestDatabase)
@@ -85,6 +88,7 @@ export async function createIsolatedDatabase(
       DeviceEnrollmentToken,
       DeviceEnrollmentRequest,
       DeviceEnrollmentChallenge,
+      DeviceAuthChallenge,
       DeviceEnrollment,
       DeviceCredential,
       DeviceOwnershipClaim,

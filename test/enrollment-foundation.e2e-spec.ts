@@ -1,3 +1,4 @@
+import { CreateDeviceAuthChallenges1798800000000 } from '../src/database/migrations/1798800000000-CreateDeviceAuthChallenges.js';
 import { randomUUID } from 'node:crypto';
 import type { DataSource } from 'typeorm';
 import {
@@ -147,6 +148,8 @@ describe.skipIf(!isTestDatabase)('device enrollment persistence', () => {
     await fixture?.close();
   });
   it('matches entity metadata after populated upgrade, reversal and reapplication', async () => {
+    db.migrations.push(new CreateDeviceAuthChallenges1798800000000());
+    expect(await db.runMigrations()).toHaveLength(1);
     expect((await db.driver.createSchemaBuilder().log()).upQueries).toEqual([]);
     for (const entity of entities) {
       const metadata = db.getMetadata(entity);

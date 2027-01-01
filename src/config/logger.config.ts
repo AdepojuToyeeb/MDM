@@ -14,10 +14,18 @@ export function getLoggerConfig(isProduction: boolean): Params {
         return id;
       },
       serializers: {
-        req: (req) => ({
-          id: req.id,
-          method: req.method,
-        }),
+        req: (req) => {
+          // Only emit a fixed action name. Never serialize URLs, queries or bodies.
+          const action =
+            /^\/api\/agent\/auth\/(challenge|verify|me)\/?(?:\?|$)/.exec(
+              req.url ?? '',
+            )?.[1];
+          return {
+            id: req.id,
+            method: req.method,
+            ...(action ? { deviceAuth: action } : {}),
+          };
+        },
 
         res: (res) => ({
           statusCode: res.statusCode,

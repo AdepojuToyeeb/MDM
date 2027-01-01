@@ -1,3 +1,4 @@
+import { limitDeviceAuth } from '../device-auth/body-limit.js';
 import {
   json,
   type Express,
@@ -10,6 +11,7 @@ import type { INestApplication } from '@nestjs/common';
 
 // Install before Nest's general body parser. Never echo parser diagnostics.
 export function limitEnrollmentBody(app: INestApplication) {
+  limitDeviceAuth(app);
   const server: Express = app.getHttpAdapter().getInstance();
   const config = app.get(ConfigService);
   const parse = json({ limit: 8192, inflate: false });
