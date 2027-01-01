@@ -1,3 +1,5 @@
+import { CreateDeviceRuntimeStates1798900000000 } from '../src/database/migrations/1798900000000-CreateDeviceRuntimeStates.js';
+import { DeviceRuntimeState } from '../src/entities/device-runtime-state.entity.js';
 import { DeviceAuthChallenge } from '../src/entities/device-auth-challenge.entity.js';
 import { CreateDeviceAuthChallenges1798800000000 } from '../src/database/migrations/1798800000000-CreateDeviceAuthChallenges.js';
 import 'dotenv/config';
@@ -63,6 +65,7 @@ export async function createIsolatedDatabase(
     CreateEnrollmentSettingsAndTokens1798509766000,
     CreateDeviceEnrollmentFoundation1798729452000,
     CreateDeviceAuthChallenges1798800000000,
+    CreateDeviceRuntimeStates1798900000000,
   ],
 ) {
   if (!isTestDatabase)
@@ -89,6 +92,7 @@ export async function createIsolatedDatabase(
       DeviceEnrollmentRequest,
       DeviceEnrollmentChallenge,
       DeviceAuthChallenge,
+      DeviceRuntimeState,
       DeviceEnrollment,
       DeviceCredential,
       DeviceOwnershipClaim,

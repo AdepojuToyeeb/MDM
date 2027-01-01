@@ -108,10 +108,14 @@ async function eligible(
 }
 // Acquire lifecycle locks in enrollment order before re-reading eligibility.
 // The credential write lock also serializes the live challenge limit.
-async function lockBinding(m: EntityManager, row: DeviceIdentity) {
+async function lockBinding(
+  m: EntityManager,
+  row: DeviceIdentity,
+  writeDevice = false,
+) {
   await m.query('SELECT id FROM tenants WHERE id=$1 FOR SHARE', [row.tenantId]);
   await m.query(
-    'SELECT id FROM devices WHERE tenant_id=$1 AND id=$2 FOR SHARE',
+    `SELECT id FROM devices WHERE tenant_id=$1 AND id=$2 FOR ${writeDevice ? 'UPDATE' : 'SHARE'}`,
     [row.tenantId, row.deviceId],
   );
   await m.query(
@@ -119,7 +123,7 @@ async function lockBinding(m: EntityManager, row: DeviceIdentity) {
     [row.tenantId, row.enrollmentId],
   );
   await m.query(
-    'SELECT id FROM device_credentials WHERE tenant_id=$1 AND id=$2 FOR UPDATE',
+    `SELECT id FROM device_credentials WHERE tenant_id=$1 AND id=$2 FOR ${writeDevice ? 'SHARE' : 'UPDATE'}`,
     [row.tenantId, row.credentialId],
   );
 }
@@ -129,8 +133,9 @@ export class DeviceAuthService {
     private readonly db: DataSource,
     private readonly tokens: DeviceTokens,
   ) {}
-  async current(claims: DeviceIdentity) {
-    const row = await eligible(this.db.manager, claims);
+  async current(claims: DeviceIdentity, writeManager?: EntityManager) {
+    if (writeManager) await lockBinding(writeManager, claims, true);
+    const row = await eligible(writeManager ?? this.db.manager, claims);
     if (!matches(row, claims)) denied();
     return identity(row);
   }

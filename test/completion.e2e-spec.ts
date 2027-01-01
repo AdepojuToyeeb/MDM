@@ -1885,9 +1885,23 @@ describe.skipIf(!isTestDatabase)('enrollment completion', () => {
             .send(proof(fresh))
             .expect(200)
         ).body;
-        await (
-          await restart()
-        )
+        const rebooted = await restart();
+        const beat = () =>
+          rebooted
+            .post('/api/agent/heartbeat')
+            .set('X-API-Version', '1')
+            .set('Authorization', 'Bearer ' + result.accessToken)
+            .send({ batteryLevel: 43 });
+        await lost(beat(), 200);
+        const [accepted] = await db.query(
+          'SELECT updated_at FROM device_runtime_states WHERE device_id=$1',
+          [deviceId],
+        );
+        const again = await beat().expect(200);
+        expect(Date.parse(again.body.receivedAt)).toBeGreaterThanOrEqual(
+          accepted.updated_at.getTime(),
+        );
+        await rebooted
           .get(path + 'me')
           .set('X-API-Version', '1')
           .set('Authorization', 'Bearer ' + result.accessToken)

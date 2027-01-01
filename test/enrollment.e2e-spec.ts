@@ -159,6 +159,7 @@ describe.skipIf(!isTestDatabase)('enrollment administration', () => {
       await source.undoLastMigration();
       await source.undoLastMigration();
       await source.undoLastMigration();
+      await source.undoLastMigration();
       const tenants = await source.getRepository(Tenant).save(
         ['active', 'suspended', 'removed'].map((name) => ({
           name,
@@ -198,6 +199,7 @@ describe.skipIf(!isTestDatabase)('enrollment administration', () => {
           true,
         );
         if (!i) {
+          await source.undoLastMigration();
           await source.undoLastMigration();
           await source.undoLastMigration();
           await source.undoLastMigration();

@@ -34,7 +34,14 @@ import {
   DeviceSortField,
   type ListDevicesDto,
 } from './dto/list-devices.dto.js';
-import { toDeviceResponse, toListedDevice } from './mapper/device.mapper.js';
+import { decisionTime } from '../enrollment-persistence/decision-time.js';
+import { DeviceRuntimeState } from '../../entities/device-runtime-state.entity.js';
+import { ranges, boundaries } from './connectivity.js';
+import {
+  toDeviceDetail,
+  toDeviceResponse,
+  toListedDevice,
+} from './mapper/device.mapper.js';
 
 const sortColumns: Record<DeviceSortField, string> = {
   name: 'device.name',
@@ -157,12 +164,10 @@ export class DevicesService {
     id: string,
     lock = false,
   ) {
-    const device = await manager
-      .getRepository(Device)
-      .findOne({
-        where: { tenantId, id },
-        lock: lock ? { mode: 'pessimistic_write' } : undefined,
-      });
+    const device = await manager.getRepository(Device).findOne({
+      where: { tenantId, id },
+      lock: lock ? { mode: 'pessimistic_write' } : undefined,
+    });
     if (!device)
       throw new NotFoundException({
         code: 'DEVICE_NOT_FOUND',
@@ -173,9 +178,17 @@ export class DevicesService {
 
   async findOne(context: TenantAccessContext, id: string) {
     assertPermission(context, PermissionKey.DEVICES_READ);
-    return toDeviceResponse(
-      await this.lookup(this.db.manager, context.tenantId, id),
-    );
+    return this.db.transaction('REPEATABLE READ', async (m) => {
+      const device = await this.lookup(m, context.tenantId, id);
+      const runtime = await m.findOneBy(DeviceRuntimeState, {
+        deviceId: device.id,
+        tenantId: device.tenantId,
+      });
+      return toDeviceDetail(
+        Object.assign(device, { runtime }),
+        await decisionTime(m),
+      );
+    });
   }
 
   async findAll(
@@ -184,42 +197,62 @@ export class DevicesService {
   ): Promise<PaginatedResponse<ListedDeviceDto>> {
     assertPermission(scope, PermissionKey.DEVICES_READ);
     const { page, limit, search, manufacturer, sortBy, sortOrder } = filters;
-    const query = this.db
-      .getRepository(Device)
-      .createQueryBuilder('device')
-      .innerJoin('device.tenant', 'tenant')
-      .addSelect(['tenant.id', 'tenant.name']);
-    if (scope.kind === 'tenant')
-      query.andWhere('device.tenantId = :tenantId', {
-        tenantId: scope.tenantId,
-      });
-    for (const field of ['status', 'platform', 'managementProvider'] as const) {
-      if (filters[field] !== undefined)
-        query.andWhere(`device.${field} = :${field}`, {
-          [field]: filters[field],
+    return this.db.transaction('REPEATABLE READ', async (m) => {
+      const asOf = await decisionTime(m);
+      const query = m
+        .getRepository(Device)
+        .createQueryBuilder('device')
+        .innerJoin('device.tenant', 'tenant')
+        .leftJoinAndMapOne(
+          'device.runtime',
+          DeviceRuntimeState,
+          'runtime',
+          'runtime.deviceId=device.id AND runtime.tenantId=device.tenantId',
+        )
+        .addSelect(['tenant.id', 'tenant.name']);
+      if (filters.connectivityStatus)
+        query.andWhere(ranges[filters.connectivityStatus], boundaries(asOf));
+      if (scope.kind === 'tenant')
+        query.andWhere('device.tenantId = :tenantId', {
+          tenantId: scope.tenantId,
         });
-    }
-    if (manufacturer)
-      query.andWhere('lower(device.manufacturer) = lower(:manufacturer)', {
-        manufacturer,
-      });
-    if (search) {
-      const literal = search.replace(/[!%_]/g, '!$&');
-      query.andWhere(
-        `(device.name ILIKE :pattern ESCAPE '!' OR device.serialNumber ILIKE :pattern ESCAPE '!' OR device.assetTag ILIKE :pattern ESCAPE '!')`,
-        { pattern: '%' + literal + '%' },
-      );
-    }
-    const direction = sortOrder === SortOrder.ASC ? 'ASC' : 'DESC';
-    const column = sortColumns[sortBy ?? DeviceSortField.CREATED_AT];
-    // The tenant join is many-to-one, so each row is a single device.
-    const [devices, total] = await query
-      .orderBy(column, direction, 'NULLS LAST')
-      .addOrderBy('device.id', direction)
-      .offset((page - 1) * limit)
-      .limit(limit)
-      .getManyAndCount();
-    return { data: devices.map(toListedDevice), total, page, limit };
+      for (const field of [
+        'status',
+        'platform',
+        'managementProvider',
+      ] as const) {
+        if (filters[field] !== undefined)
+          query.andWhere(`device.${field} = :${field}`, {
+            [field]: filters[field],
+          });
+      }
+      if (manufacturer)
+        query.andWhere('lower(device.manufacturer) = lower(:manufacturer)', {
+          manufacturer,
+        });
+      if (search) {
+        const literal = search.replace(/[!%_]/g, '!$&');
+        query.andWhere(
+          `(device.name ILIKE :pattern ESCAPE '!' OR device.serialNumber ILIKE :pattern ESCAPE '!' OR device.assetTag ILIKE :pattern ESCAPE '!')`,
+          { pattern: '%' + literal + '%' },
+        );
+      }
+      const direction = sortOrder === SortOrder.ASC ? 'ASC' : 'DESC';
+      const column = sortColumns[sortBy ?? DeviceSortField.CREATED_AT];
+      // The tenant join is many-to-one, so each row is a single device.
+      const [devices, total] = await query
+        .orderBy(column, direction, 'NULLS LAST')
+        .addOrderBy('device.id', direction)
+        .offset((page - 1) * limit)
+        .limit(limit)
+        .getManyAndCount();
+      return {
+        data: devices.map((d) => toListedDevice(d, asOf)),
+        total,
+        page,
+        limit,
+      };
+    });
   }
 
   update(context: TenantAccessContext, id: string, dto: UpdateDeviceDto) {

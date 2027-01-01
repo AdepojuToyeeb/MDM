@@ -1,3 +1,4 @@
+import { heartbeatCases } from './heartbeat.cases.js';
 import type { INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID, randomBytes } from 'node:crypto';
@@ -18,7 +19,7 @@ type Activation = {
   id: string;
   session: string;
 };
-interface Context {
+export interface Context {
   app: Server;
   peer: Server;
   db: DataSource;
@@ -60,10 +61,12 @@ export function deviceAuthCases(get: () => Context) {
       (await verify(get().proof(await start(x))).expect(200)).body
         .accessToken as string;
 
+    heartbeatCases(get, login);
     it('preserves activated data across migration down/up and rejects inconsistent challenge links', async () => {
       const { source, activated, snapshot } = get();
       const x = await activated();
       const before = await snapshot();
+      await source.undoLastMigration(); // Runtime snapshot
       await source.undoLastMigration();
       expect((await snapshot()) === before).toBe(true);
       await source.runMigrations();

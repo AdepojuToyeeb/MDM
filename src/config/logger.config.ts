@@ -23,6 +23,9 @@ export function getLoggerConfig(isProduction: boolean): Params {
           return {
             id: req.id,
             method: req.method,
+            ...(/^\/api\/agent\/heartbeat\/?(?:\?|$)/.test(req.url ?? '')
+              ? { operation: 'heartbeat' }
+              : {}),
             ...(action ? { deviceAuth: action } : {}),
           };
         },

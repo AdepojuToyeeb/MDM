@@ -1,3 +1,4 @@
+import { Connectivity } from '../connectivity.js';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
@@ -28,6 +29,14 @@ export enum DeviceSortField {
   LAST_SEEN_AT = 'lastSeenAt',
 }
 export class ListDevicesDto extends PaginationQueryDto {
+  @ApiPropertyOptional({
+    enum: Connectivity,
+    description:
+      'Heartbeat age at database time. Independent of lifecycle status.',
+  })
+  @IsOptional()
+  @IsEnum(Connectivity)
+  connectivityStatus?: Connectivity;
   @ApiPropertyOptional({
     minLength: 1,
     maxLength: 150,

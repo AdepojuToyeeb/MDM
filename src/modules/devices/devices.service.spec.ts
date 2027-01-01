@@ -152,9 +152,9 @@ describe('DevicesService', () => {
     expect(save).not.toHaveBeenCalled();
   });
   it('scopes detail and reports missing devices', async () => {
-    const { service, db } = fixture();
+    const { service, manager } = fixture();
     const find = vi
-      .spyOn(db.getRepository(Device), 'findOne')
+      .spyOn(manager.getRepository(Device), 'findOne')
       .mockResolvedValue(null);
     await expect(service.findOne(context, 'device')).rejects.toMatchObject({
       response: { code: 'DEVICE_NOT_FOUND' },
@@ -241,17 +241,20 @@ describe('DevicesService', () => {
     });
     for (const field of ['deletedAt', 'tenant', 'decommissioner'])
       expect(result).not.toHaveProperty(field);
-    expect(toListedDevice(device).tenant).toEqual({
+    expect(toListedDevice(device, new Date()).tenant).toEqual({
       id: 'tenant',
       name: 'Tenant',
     });
   });
   it('binds combined filters, escapes patterns and orders pages deterministically', async () => {
-    const { db, service } = fixture();
+    const { db, service, manager } = fixture();
+    vi.spyOn(manager, 'query').mockResolvedValue([{ instant: new Date() }]);
     const qb = db.createQueryBuilder();
-    vi.spyOn(db.getRepository(Device), 'createQueryBuilder').mockReturnValue(
-      qb,
-    );
+    vi.spyOn(qb, 'leftJoinAndMapOne').mockReturnThis();
+    vi.spyOn(
+      manager.getRepository(Device),
+      'createQueryBuilder',
+    ).mockReturnValue(qb);
     vi.spyOn(qb, 'innerJoin').mockReturnThis();
     vi.spyOn(qb, 'addSelect').mockReturnThis();
     const andWhere = vi.spyOn(qb, 'andWhere').mockReturnThis();

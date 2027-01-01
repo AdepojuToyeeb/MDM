@@ -1,3 +1,4 @@
+import { DeviceHeartbeatsModule } from './modules/device-heartbeats/device-heartbeats.module.js';
 import { AgentEnrollmentModule } from './modules/agent-enrollment/agent-enrollment.module.js';
 import { Module } from '@nestjs/common';
 import { createObserveModule } from '@nestjs/observe';
@@ -82,6 +83,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     AccountsModule,
     AuditModule,
     DevicesModule,
+    DeviceHeartbeatsModule,
     EnrollmentPersistenceModule,
     AgentEnrollmentModule,
     EnrollmentSettingsModule,

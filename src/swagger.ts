@@ -59,7 +59,11 @@ export function setupSwagger(app: INestApplication): void {
       }
       if (app.get(ConfigService).get('AGENT_AUTH_ENABLED') !== true) {
         for (const path of Object.keys(document.paths))
-          if (path.startsWith('/api/agent/auth/')) delete document.paths[path];
+          if (
+            path.startsWith('/api/agent/auth/') ||
+            path === '/api/agent/heartbeat'
+          )
+            delete document.paths[path];
       }
       return document;
     },

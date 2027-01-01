@@ -1,3 +1,4 @@
+import { DeviceRuntimeState } from '../entities/device-runtime-state.entity.js';
 import { DeviceAuthChallenge } from '../entities/device-auth-challenge.entity.js';
 import { Test } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
@@ -85,6 +86,7 @@ it('builds metadata for all registered entity relationships', async () => {
       DeviceEnrollmentRequest,
       DeviceEnrollmentChallenge,
       DeviceAuthChallenge,
+      DeviceRuntimeState,
       DeviceEnrollment,
       DeviceCredential,
       DeviceOwnershipClaim,

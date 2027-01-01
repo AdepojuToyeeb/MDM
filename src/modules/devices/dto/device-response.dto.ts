@@ -1,3 +1,5 @@
+import { Connectivity } from '../connectivity.js';
+import { NetworkType } from '../../../entities/device-runtime-state.entity.js';
 import { ApiProperty } from '@nestjs/swagger';
 import { TenantSummaryDto } from '../../tenants/dto/tenant-response.dto.js';
 import {
@@ -49,6 +51,26 @@ export class DeviceResponseDto {
   @ApiProperty({ type: String, format: 'date-time' })
   updatedAt!: Date;
 }
-export class ListedDeviceDto extends DeviceResponseDto {
+export class RuntimeDto {
+  @ApiProperty({ type: 'integer', minimum: 0, maximum: 100, nullable: true })
+  batteryLevel!: number | null;
+  @ApiProperty({ type: Boolean, nullable: true }) charging!: boolean | null;
+  @ApiProperty({ type: String, maxLength: 64, nullable: true }) agentVersion!:
+    string | null;
+  @ApiProperty({ enum: NetworkType, nullable: true })
+  networkType!: NetworkType | null;
+  @ApiProperty({ type: String, format: 'date-time' }) updatedAt!: Date;
+}
+export class DeviceDetailDto extends DeviceResponseDto {
+  @ApiProperty({
+    enum: Connectivity,
+    description:
+      'At noon UTC, a null lastSeenAt is NEVER_SEEN, 11:50 is RECENT, 11:20 is DELAYED and 10:50 is OFFLINE.',
+  })
+  connectivityStatus!: Connectivity;
+  @ApiProperty({ type: RuntimeDto, nullable: true })
+  runtimeState!: RuntimeDto | null;
+}
+export class ListedDeviceDto extends DeviceDetailDto {
   @ApiProperty({ type: TenantSummaryDto }) tenant!: TenantSummaryDto;
 }

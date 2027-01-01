@@ -11,6 +11,6 @@ import { DeviceTokens } from './device-token.service.js';
   imports: [ConfigModule, TypeOrmModule.forFeature([DeviceAuthChallenge])],
   controllers: [DeviceAuthController],
   providers: [DeviceLimits, DeviceAuthService, DeviceGuard, DeviceTokens],
-  exports: [DeviceGuard],
+  exports: [DeviceGuard, DeviceAuthService],
 })
 export class DeviceAuthModule {}

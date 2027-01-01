@@ -12,9 +12,17 @@ export function limitDeviceAuth(app: INestApplication) {
   const server: Express = app.getHttpAdapter().getInstance();
   const config = app.get(ConfigService);
   const parse = json({ limit: 2048, inflate: false });
+  // Express treats a zero-byte JSON entity as {}. Only an explicit object can clear a snapshot.
+  const parseHeartbeat = json({
+    limit: 2048,
+    inflate: false,
+    verify: (_req, _res, buf) => {
+      if (!buf.length) throw Error('Missing JSON');
+    },
+  });
   const counts = app.get(DeviceLimits).counts;
   let window = 0;
-  server.use('/api/agent/auth', (req, res, next) => {
+  server.use(['/api/agent/auth', '/api/agent/heartbeat'], (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     function fail(status: number, title: string) {
       res.setHeader('X-Request-ID', randomUUID());
@@ -25,29 +33,32 @@ export function limitDeviceAuth(app: INestApplication) {
     }
     if (config.get('AGENT_AUTH_ENABLED') !== true)
       return fail(404, 'Not Found');
-    const now = Date.now(),
-      minute = Math.floor(now / 60000);
-    if (window !== minute) {
-      window = minute;
-      counts.clear();
+    const heartbeat = req.baseUrl.toLowerCase().endsWith('/heartbeat');
+    if (!heartbeat) {
+      const now = Date.now(),
+        minute = Math.floor(now / 60000);
+      if (window !== minute) {
+        window = minute;
+        counts.clear();
+      }
+      const path = req.path.toLowerCase().replace(/\/$/, '');
+      const bucket =
+        path === '/challenge'
+          ? 'challenge'
+          : path === '/verify'
+            ? 'verify'
+            : 'other';
+      const key = bucket + ':' + req.socket.remoteAddress;
+      const count = counts.get(key) ?? 0;
+      if (
+        count >= { challenge: 30, verify: 60, other: 120 }[bucket] ||
+        (!count && counts.size >= 10000)
+      ) {
+        res.setHeader('Retry-After', Math.ceil((60000 - (now % 60000)) / 1000));
+        return fail(429, 'Too Many Requests');
+      }
+      counts.set(key, count + 1);
     }
-    const path = req.path.toLowerCase().replace(/\/$/, '');
-    const bucket =
-      path === '/challenge'
-        ? 'challenge'
-        : path === '/verify'
-          ? 'verify'
-          : 'other';
-    const key = bucket + ':' + req.socket.remoteAddress;
-    const count = counts.get(key) ?? 0;
-    if (
-      count >= { challenge: 30, verify: 60, other: 120 }[bucket] ||
-      (!count && counts.size >= 10000)
-    ) {
-      res.setHeader('Retry-After', Math.ceil((60000 - (now % 60000)) / 1000));
-      return fail(429, 'Too Many Requests');
-    }
-    counts.set(key, count + 1);
     if (req.method !== 'POST') {
       if (
         req.headers['transfer-encoding'] ||
@@ -57,12 +68,21 @@ export function limitDeviceAuth(app: INestApplication) {
       return next();
     }
     if (!req.is('application/json')) return fail(400, 'Bad Request');
-    parse(req, res, (err?: { status?: number }) =>
-      err
-        ? err.status === 413
-          ? fail(413, 'Payload Too Large')
-          : fail(400, 'Bad Request')
-        : next(),
+    (heartbeat ? parseHeartbeat : parse)(
+      req,
+      res,
+      (err?: { status?: number }) =>
+        err ||
+        (heartbeat &&
+          (!req.body ||
+            Array.isArray(req.body) ||
+            Object.keys(req.body).some((key) =>
+              ['__proto__', 'constructor', 'prototype'].includes(key),
+            )))
+          ? err?.status === 413
+            ? fail(413, 'Payload Too Large')
+            : fail(400, 'Bad Request')
+          : next(),
     );
   });
 }

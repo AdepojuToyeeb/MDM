@@ -162,6 +162,7 @@ describe.skipIf(!isTestDatabase)('device registry', () => {
     const migrationFixture = await createIsolatedDatabase();
     try {
       const source = migrationFixture.source;
+      await source.undoLastMigration(); // Runtime snapshots depend on devices.
       await source.undoLastMigration(); // Operational challenges depend on enrollment history.
       await source.undoLastMigration(); // Enrollment history depends on tokens.
       await source.undoLastMigration(); // Phase 5C depends on devices.
@@ -174,6 +175,7 @@ describe.skipIf(!isTestDatabase)('device registry', () => {
         'CreateEnrollmentSettingsAndTokens1798509766000',
         'CreateDeviceEnrollmentFoundation1798729452000',
         'CreateDeviceAuthChallenges1798800000000',
+        'CreateDeviceRuntimeStates1798900000000',
       ]);
       for (const connection of [source, db]) {
         expect(connection.hasMetadata(Device)).toBe(true);
@@ -462,10 +464,15 @@ if(!db.hasMetadata(Device)||await db.showMigrations()||(await db.driver.createSc
       decommissionedBy: null,
     });
     const found = await call('get', member, device.id).expect(200);
-    expect(found.body).toEqual(device);
+    const read = {
+      ...device,
+      connectivityStatus: 'NEVER_SEEN',
+      runtimeState: null,
+    };
+    expect(found.body).toEqual(read);
     const listed = await list({ search: 'Lobby' }).expect(200);
     expect(listed.body).toEqual({
-      data: [{ ...device, tenant: { id: a.id, name: a.name } }],
+      data: [{ ...read, tenant: { id: a.id, name: a.name } }],
       page: 1,
       limit: 20,
       total: 1,

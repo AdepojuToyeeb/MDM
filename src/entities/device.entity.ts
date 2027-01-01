@@ -42,6 +42,9 @@ import {
 @Index('idx_devices_tenant_status', ['tenantId', 'status'])
 @Index('idx_devices_tenant_created_at_id', ['tenantId', 'createdAt', 'id'])
 @Index('idx_devices_created_at_id', ['createdAt', 'id'])
+@Index('idx_devices_tenant_seen_id', ['tenantId', 'lastSeenAt', 'id'], {
+  where: 'deleted_at IS NULL',
+})
 export class Device extends BaseModel {
   @Column({ name: 'tenant_id', type: 'uuid' })
   tenantId!: string;

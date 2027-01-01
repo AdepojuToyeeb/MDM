@@ -46,6 +46,7 @@ import { CreateDeviceDto } from './dto/create-device.dto.js';
 import { ListDevicesDto } from './dto/list-devices.dto.js';
 import { UpdateDeviceDto } from './dto/update-device.dto.js';
 import {
+  DeviceDetailDto,
   DeviceResponseDto,
   ListedDeviceDto,
 } from './dto/device-response.dto.js';
@@ -95,7 +96,7 @@ export class DevicesController {
   @ApiOperation({
     summary: 'List registered devices',
     description:
-      'Requires devices:read. Returns matching assets in the authorized scope. Sort ties use device ID and nulls sort last.',
+      'Requires devices:read. Returns matching assets in the authorized scope. Sort by lastSeenAt with sortBy=lastSeenAt. Sort ties use device ID and nulls sort last.',
   })
   @ApiListResponse(ListedDeviceDto)
   findAll(
@@ -113,7 +114,7 @@ export class DevicesController {
     description: 'Requires devices:read in the selected active tenant.',
   })
   @ApiParam({ name: 'id', format: 'uuid' })
-  @ApiOkResponse({ type: DeviceResponseDto })
+  @ApiOkResponse({ type: DeviceDetailDto })
   @ApiNotFoundResponse(missing)
   findOne(
     @CurrentTenantContext() context: TenantAccessContext,
