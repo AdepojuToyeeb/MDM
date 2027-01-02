@@ -162,6 +162,7 @@ describe.skipIf(!isTestDatabase)('device registry', () => {
     const migrationFixture = await createIsolatedDatabase();
     try {
       const source = migrationFixture.source;
+      await source.undoLastMigration(); // Inventory
       await source.undoLastMigration(); // Runtime snapshots depend on devices.
       await source.undoLastMigration(); // Operational challenges depend on enrollment history.
       await source.undoLastMigration(); // Enrollment history depends on tokens.
@@ -176,6 +177,7 @@ describe.skipIf(!isTestDatabase)('device registry', () => {
         'CreateDeviceEnrollmentFoundation1798729452000',
         'CreateDeviceAuthChallenges1798800000000',
         'CreateDeviceRuntimeStates1798900000000',
+        'CreateDeviceInventoryFoundation1799000000000',
       ]);
       for (const connection of [source, db]) {
         expect(connection.hasMetadata(Device)).toBe(true);
@@ -333,6 +335,9 @@ if(!db.hasMetadata(Device)||await db.showMigrations()||(await db.driver.createSc
 
   it('scopes reads and mutations and rechecks tenant status inside transactions', async () => {
     const foreign = await seed(b, 'Scoped');
+    await call('get', member, foreign.id + '/inventory').expect(403);
+    await call('get', admin, foreign.id + '/inventory', a.id).expect(404);
+    await list({ deviceSecure: false }).expect(403);
     await seed(c, 'Scoped');
     await call('post', admin, '', a.id).send({ name: 'Scoped' }).expect(201);
     await call('get', member, '', a.id)
@@ -416,7 +421,14 @@ if(!db.hasMetadata(Device)||await db.showMigrations()||(await db.driver.createSc
       Object.keys(spec.paths)
         .filter((key) => key.startsWith(path))
         .sort(),
-    ).toEqual([path, detail]);
+    ).toEqual([
+      path,
+      detail,
+      detail + '/inventory',
+      detail + '/inventory/hardware',
+      detail + '/inventory/os',
+      detail + '/inventory/security',
+    ]);
     const fields = [
       'name',
       'serialNumber',

@@ -61,6 +61,7 @@ export function setupSwagger(app: INestApplication): void {
         for (const path of Object.keys(document.paths))
           if (
             path.startsWith('/api/agent/auth/') ||
+            path.startsWith('/api/agent/inventory/') ||
             path === '/api/agent/heartbeat'
           )
             delete document.paths[path];

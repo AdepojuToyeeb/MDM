@@ -1,3 +1,4 @@
+import { inventoryCases } from './inventory.cases.js';
 import { heartbeatCases } from './heartbeat.cases.js';
 import type { INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -62,10 +63,12 @@ export function deviceAuthCases(get: () => Context) {
         .accessToken as string;
 
     heartbeatCases(get, login);
+    inventoryCases(get, login);
     it('preserves activated data across migration down/up and rejects inconsistent challenge links', async () => {
       const { source, activated, snapshot } = get();
       const x = await activated();
       const before = await snapshot();
+      await source.undoLastMigration(); // Inventory
       await source.undoLastMigration(); // Runtime snapshot
       await source.undoLastMigration();
       expect((await snapshot()) === before).toBe(true);

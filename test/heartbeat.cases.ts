@@ -32,6 +32,7 @@ export function heartbeatCases(
     it('preserves populated data through reversal and upgrade', async () => {
       const { activated, source, snapshot } = get(),
         x = await activated();
+      await source.undoLastMigration(); // Inventory
       await source.undoLastMigration();
       await source.query(
         "UPDATE devices SET last_seen_at=now()-interval '2 days' WHERE id=$1",

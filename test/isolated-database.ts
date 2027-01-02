@@ -1,3 +1,8 @@
+import { CreateDeviceInventoryFoundation1799000000000 } from '../src/database/migrations/1799000000000-CreateDeviceInventoryFoundation.js';
+import {
+  DeviceInventory,
+  InventorySyncState,
+} from '../src/entities/device-inventory.entity.js';
 import { CreateDeviceRuntimeStates1798900000000 } from '../src/database/migrations/1798900000000-CreateDeviceRuntimeStates.js';
 import { DeviceRuntimeState } from '../src/entities/device-runtime-state.entity.js';
 import { DeviceAuthChallenge } from '../src/entities/device-auth-challenge.entity.js';
@@ -66,6 +71,7 @@ export async function createIsolatedDatabase(
     CreateDeviceEnrollmentFoundation1798729452000,
     CreateDeviceAuthChallenges1798800000000,
     CreateDeviceRuntimeStates1798900000000,
+    CreateDeviceInventoryFoundation1799000000000,
   ],
 ) {
   if (!isTestDatabase)
@@ -93,6 +99,8 @@ export async function createIsolatedDatabase(
       DeviceEnrollmentChallenge,
       DeviceAuthChallenge,
       DeviceRuntimeState,
+      DeviceInventory,
+      InventorySyncState,
       DeviceEnrollment,
       DeviceCredential,
       DeviceOwnershipClaim,

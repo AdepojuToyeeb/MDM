@@ -2,6 +2,10 @@ import { Connectivity } from '../connectivity.js';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
+  IsInt,
+  IsBoolean,
+  Min,
+  Max,
   IsString,
   IsOptional,
   IsEnum,
@@ -29,6 +33,110 @@ export enum DeviceSortField {
   LAST_SEEN_AT = 'lastSeenAt',
 }
 export class ListDevicesDto extends PaginationQueryDto {
+  @ApiPropertyOptional({
+    description: 'Fresh inventory only. Requires device-inventory:read.',
+    maxLength: 100,
+  })
+  @IsOptional()
+  @IsString()
+  @Length(1, 100)
+  @NotContains('\0')
+  reportedManufacturer?: string;
+  @ApiPropertyOptional({
+    description: 'Fresh inventory only. Requires device-inventory:read.',
+    maxLength: 150,
+  })
+  @IsOptional()
+  @IsString()
+  @Length(1, 150)
+  @NotContains('\0')
+  reportedModel?: string;
+  @ApiPropertyOptional({
+    description: 'Fresh inventory only. Requires device-inventory:read.',
+    type: 'integer',
+    minimum: 1,
+    maximum: 1000,
+  })
+  @IsOptional()
+  @Transform(({ value }) =>
+    typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value,
+  )
+  @IsInt()
+  @Min(1)
+  @Max(1000)
+  minSdkVersion?: number;
+  @ApiPropertyOptional({
+    description: 'Fresh inventory only. Requires device-inventory:read.',
+    type: 'integer',
+    minimum: 1,
+    maximum: 1000,
+  })
+  @IsOptional()
+  @Transform(({ value }) =>
+    typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value,
+  )
+  @IsInt()
+  @Min(1)
+  @Max(1000)
+  maxSdkVersion?: number;
+  @ApiPropertyOptional({
+    description: 'Fresh inventory only. Requires device-inventory:read.',
+    type: 'integer',
+    minimum: 0,
+    maximum: 9007199254740991,
+  })
+  @IsOptional()
+  @Transform(({ value }) =>
+    typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value,
+  )
+  @IsInt()
+  @Min(0)
+  @Max(9007199254740991)
+  minAvailableStorageBytes?: number;
+  @ApiPropertyOptional({
+    description: 'Fresh inventory only. Requires device-inventory:read.',
+    type: 'integer',
+    minimum: 0,
+    maximum: 9007199254740991,
+  })
+  @IsOptional()
+  @Transform(({ value }) =>
+    typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value,
+  )
+  @IsInt()
+  @Min(0)
+  @Max(9007199254740991)
+  maxAvailableStorageBytes?: number;
+  @ApiPropertyOptional({
+    description: 'Fresh inventory only. Requires device-inventory:read.',
+    type: Boolean,
+  })
+  @IsOptional()
+  @Transform(({ value }) =>
+    value === 'true' ? true : value === 'false' ? false : value,
+  )
+  @IsBoolean()
+  nfcSupported?: boolean;
+  @ApiPropertyOptional({
+    description: 'Fresh inventory only. Requires device-inventory:read.',
+    type: Boolean,
+  })
+  @IsOptional()
+  @Transform(({ value }) =>
+    value === 'true' ? true : value === 'false' ? false : value,
+  )
+  @IsBoolean()
+  deviceOwner?: boolean;
+  @ApiPropertyOptional({
+    description: 'Fresh inventory only. Requires device-inventory:read.',
+    type: Boolean,
+  })
+  @IsOptional()
+  @Transform(({ value }) =>
+    value === 'true' ? true : value === 'false' ? false : value,
+  )
+  @IsBoolean()
+  deviceSecure?: boolean;
   @ApiPropertyOptional({
     enum: Connectivity,
     description:

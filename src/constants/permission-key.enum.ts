@@ -14,6 +14,7 @@ export enum PermissionKey {
   ENROLLMENT_TOKENS_REVOKE_ALL = 'enrollment-tokens:revoke-all',
 
   DEVICES_CREATE = 'devices:create',
+  DEVICE_INVENTORY_READ = 'device-inventory:read',
   DEVICES_READ = 'devices:read',
   DEVICES_UPDATE = 'devices:update',
 

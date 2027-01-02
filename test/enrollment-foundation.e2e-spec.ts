@@ -1,3 +1,4 @@
+import { CreateDeviceInventoryFoundation1799000000000 } from '../src/database/migrations/1799000000000-CreateDeviceInventoryFoundation.js';
 import { CreateDeviceRuntimeStates1798900000000 } from '../src/database/migrations/1798900000000-CreateDeviceRuntimeStates.js';
 import { CreateDeviceAuthChallenges1798800000000 } from '../src/database/migrations/1798800000000-CreateDeviceAuthChallenges.js';
 import { randomUUID } from 'node:crypto';
@@ -152,6 +153,8 @@ describe.skipIf(!isTestDatabase)('device enrollment persistence', () => {
     db.migrations.push(new CreateDeviceAuthChallenges1798800000000());
     expect(await db.runMigrations()).toHaveLength(1);
     db.migrations.push(new CreateDeviceRuntimeStates1798900000000());
+    expect(await db.runMigrations()).toHaveLength(1);
+    db.migrations.push(new CreateDeviceInventoryFoundation1799000000000());
     expect(await db.runMigrations()).toHaveLength(1);
     expect((await db.driver.createSchemaBuilder().log()).upQueries).toEqual([]);
     for (const entity of entities) {

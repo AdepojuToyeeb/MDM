@@ -156,6 +156,7 @@ describe.skipIf(!isTestDatabase)('enrollment administration', () => {
     const legacy = await createIsolatedDatabase();
     try {
       const source = legacy.source;
+      await source.undoLastMigration(); // Inventory
       await source.undoLastMigration();
       await source.undoLastMigration();
       await source.undoLastMigration();
@@ -199,6 +200,7 @@ describe.skipIf(!isTestDatabase)('enrollment administration', () => {
           true,
         );
         if (!i) {
+          await source.undoLastMigration(); // Inventory
           await source.undoLastMigration();
           await source.undoLastMigration();
           await source.undoLastMigration();

@@ -1,3 +1,4 @@
+import { InventoryModule } from './modules/device-inventory/inventory.module.js';
 import { DeviceHeartbeatsModule } from './modules/device-heartbeats/device-heartbeats.module.js';
 import { AgentEnrollmentModule } from './modules/agent-enrollment/agent-enrollment.module.js';
 import { Module } from '@nestjs/common';
@@ -84,6 +85,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     AuditModule,
     DevicesModule,
     DeviceHeartbeatsModule,
+    InventoryModule,
     EnrollmentPersistenceModule,
     AgentEnrollmentModule,
     EnrollmentSettingsModule,

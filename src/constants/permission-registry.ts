@@ -16,6 +16,8 @@ export const PERMISSION_REGISTRY: Record<PermissionKey, string> = {
   [PermissionKey.ENROLLMENT_TOKENS_REVOKE_ALL]: 'Revoke all outstanding enrollment tokens',
 
   [PermissionKey.DEVICES_CREATE]: 'Register tenant devices',
+  [PermissionKey.DEVICE_INVENTORY_READ]:
+    'View and filter reported device inventory',
   [PermissionKey.DEVICES_READ]: 'View registered tenant devices',
   [PermissionKey.DEVICES_UPDATE]: 'Edit registered device information',
 

@@ -1,3 +1,4 @@
+import { filterInventory } from '../device-inventory/filter.js';
 import {
   BadRequestException,
   ConflictException,
@@ -210,6 +211,7 @@ export class DevicesService {
           'runtime.deviceId=device.id AND runtime.tenantId=device.tenantId',
         )
         .addSelect(['tenant.id', 'tenant.name']);
+      filterInventory(query, scope, filters);
       if (filters.connectivityStatus)
         query.andWhere(ranges[filters.connectivityStatus], boundaries(asOf));
       if (scope.kind === 'tenant')

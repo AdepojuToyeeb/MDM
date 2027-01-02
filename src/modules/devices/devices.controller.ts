@@ -96,7 +96,7 @@ export class DevicesController {
   @ApiOperation({
     summary: 'List registered devices',
     description:
-      'Requires devices:read. Returns matching assets in the authorized scope. Sort by lastSeenAt with sortBy=lastSeenAt. Sort ties use device ID and nulls sort last.',
+      'Requires devices:read. Inventory filters also require device-inventory:read and match only fields observed in the most recent report. manufacturer refers to the registry. Returns matching assets in the authorized scope. Sort by lastSeenAt with sortBy=lastSeenAt. Sort ties use device ID and nulls sort last.',
   })
   @ApiListResponse(ListedDeviceDto)
   findAll(
